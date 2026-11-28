@@ -4,11 +4,11 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ReactFlow, Controls, MiniMap, Connection, ConnectionMode, Edge, Node, NodeMouseHandler, OnEdgesChange, OnNodeDrag,
+  ReactFlow, Controls, Connection, ConnectionMode, Edge, Node, NodeMouseHandler, OnEdgesChange, OnNodeDrag,
   OnNodesChange, Position, ReactFlowInstance, useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlertCircle, Check, Loader2, Map as IconoMapa, Maximize2, Redo2, Trash2, Undo2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check, Loader2, Maximize2, Redo2, Trash2, Undo2 } from 'lucide-react';
 import Marco, { ControlesUsuarioBarra } from '@/components/Marco';
 import NodoTarea, { DatosNodoTarea } from '@/components/nodos/NodoTarea';
 import NodoRaiz, { DatosNodoRaiz } from '@/components/nodos/NodoRaiz';
@@ -57,7 +57,6 @@ import SelectorFondo from '@/components/nodos/SelectorFondo';
 import { DecoracionFondo, estiloFondoMapa, PuntosFondo } from '@/components/nodos/FondoMapa';
 
 const RAIZ = 'raiz-proyecto';
-const CLAVE_MINIMAPA = 'tf_nodos_minimap';
 
 /** Un movimiento del mapa: que posicion queda en cada nodo (`null` = automatica). */
 interface CambioPosiciones {
@@ -138,7 +137,6 @@ const TEXTOS_ACCESIBLES = {
   'controls.zoomOut.ariaLabel': 'Alejar',
   'controls.fitView.ariaLabel': 'Encuadrar el mapa',
   'controls.interactive.ariaLabel': 'Bloquear o desbloquear el mapa',
-  'minimap.ariaLabel': 'Minimapa',
   'handle.ariaLabel': 'Punto de conexión',
 };
 
@@ -312,28 +310,6 @@ function Nodos() {
   const [nodoSeleccionadoId, setNodoSeleccionadoId] = useState<string | null>(null);
   const [nodoPorEliminar, setNodoPorEliminar] = useState<NodoActividad | null>(null);
   const [eliminandoNodo, setEliminandoNodo] = useState(false);
-  const [mostrarMinimapa, setMostrarMinimapa] = useState(true);
-  useEffect(() => {
-    try {
-      const guardado = window.localStorage.getItem(CLAVE_MINIMAPA);
-      if (guardado === 'si') setMostrarMinimapa(true);
-      else if (guardado === 'no') setMostrarMinimapa(false);
-      else setMostrarMinimapa(window.innerWidth >= 1024);
-    } catch {
-      /* almacenamiento bloqueado */
-    }
-  }, []);
-  const alternarMinimapa = useCallback(() => {
-    setMostrarMinimapa((v) => {
-      const siguiente = !v;
-      try {
-        window.localStorage.setItem(CLAVE_MINIMAPA, siguiente ? 'si' : 'no');
-      } catch {
-        /* ignorar */
-      }
-      return siguiente;
-    });
-  }, []);
 
   // Linea seleccionada en modo edicion: su panel deja elegir sus bordes.
   const [aristaSeleccionada, setAristaSeleccionada] = useState<string | null>(null);
@@ -1048,7 +1024,7 @@ function Nodos() {
 
   // Atajos de teclado del mapa:
   // Ctrl+Z / Ctrl+Y (o Ctrl+Shift+Z) en edicion; E (editar), F (encuadrar),
-  // M (minimapa), Supr/Delete (eliminar nodo seleccionado en edicion).
+  // Supr/Delete (eliminar nodo seleccionado en edicion).
   useEffect(() => {
     function alTeclear(e: KeyboardEvent) {
       const objetivo = e.target as HTMLElement | null;
@@ -1077,9 +1053,6 @@ function Nodos() {
       } else if (keyLower === 'f') {
         e.preventDefault();
         instanciaMapa.current?.fitView({ ...ENCUADRE, duration: 250 });
-      } else if (keyLower === 'm') {
-        e.preventDefault();
-        alternarMinimapa();
       } else if (
         editando &&
         puedeEliminarNodo &&
@@ -1104,7 +1077,6 @@ function Nodos() {
     puedeEliminarNodo,
     nodoSeleccionadoId,
     actividades,
-    alternarMinimapa,
     tareaSeleccionada,
     verDerivaciones,
     nodoPorEliminar,
@@ -1266,6 +1238,16 @@ function Nodos() {
         {/* Barra de controles FUERA y ARRIBA del mapa: deja el lienzo 100% libre y alinea con el botón flotante */}
         <div className="relative z-30 flex flex-wrap items-center justify-between gap-2 transition-[padding] duration-200 md:flex-nowrap md:pl-[var(--tf-sangria-izq-barra,0px)]">
           <div className="flex min-w-0 flex-1 items-center gap-2">
+            <button
+              type="button"
+              // Sin historial (enlace abierto directo) vuelve a la constelacion.
+              onClick={() => (window.history.length > 1 ? router.back() : router.push('/panel'))}
+              aria-label="Volver"
+              title="Volver"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] text-[var(--tf-texto-tenue)] transition hover:border-[var(--tf-borde-fuerte)] hover:bg-[var(--tf-hover)] hover:text-[var(--tf-texto)]"
+            >
+              <ArrowLeft size={16} aria-hidden />
+            </button>
             <h2
               className={`${fuenteTitulo.className} min-w-0 truncate text-lg font-bold tracking-[-0.02em] text-[var(--tf-texto)]`}
               title={nombreProyecto ?? undefined}
@@ -1336,21 +1318,6 @@ function Nodos() {
               </button>
             )}
             <SelectorFondo valor={fondo} onCambiar={cambiarFondo} />
-            <button
-              type="button"
-              onClick={alternarMinimapa}
-              aria-pressed={mostrarMinimapa}
-              aria-label={mostrarMinimapa ? 'Ocultar minimapa' : 'Mostrar minimapa'}
-              title="Mostrar u ocultar minimapa (M)"
-              className={`flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-full border text-xs transition 2xl:w-auto 2xl:px-3 ${
-                mostrarMinimapa
-                  ? 'border-sky-500/40 bg-sky-500/15 font-medium text-[var(--tf-acento-azul)]'
-                  : 'border-[var(--tf-borde)] bg-[var(--tf-superficie)] text-[var(--tf-texto-tenue)] hover:border-[var(--tf-borde-fuerte)] hover:text-[var(--tf-texto)]'
-              }`}
-            >
-              <IconoMapa size={15} aria-hidden />
-              <span className="hidden 2xl:inline">Minimapa</span>
-            </button>
             <button
               type="button"
               onClick={() => instanciaMapa.current?.fitView({ ...ENCUADRE, duration: 250 })}
@@ -1601,20 +1568,6 @@ function Nodos() {
             />
             <PuntosFondo fondo={fondo} />
             <Controls showInteractive={false} />
-            {mostrarMinimapa && (
-              <MiniMap
-                pannable
-                zoomable
-                nodeBorderRadius={6}
-                maskColor={esClaro ? 'rgba(241, 245, 249, 0.7)' : 'rgba(4, 8, 20, 0.72)'}
-                nodeColor={(n) => {
-                  if (n.id === RAIZ) return colorPrimario;
-                  const act = actividades.find((a) => a.id === n.id);
-                  const est = estadoDeActividad(act?.bloqueadaPorOrden ? 'BLOQUEADA' : (act?.estado ?? 'PENDIENTE'));
-                  return esClaro ? est.colorClaro : est.color;
-                }}
-              />
-            )}
           </ReactFlow>
         </CajaMapa>
         </section>

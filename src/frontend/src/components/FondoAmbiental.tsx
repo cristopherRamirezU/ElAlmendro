@@ -14,9 +14,10 @@ export default function FondoAmbiental({ colorPrimario }: { colorPrimario: strin
 
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none">
+      {/* Sin filter blur: el degradado radial ya es suave, y un blur de 120px animado se arrastraba sin GPU. */}
       {/* Velo superior izquierdo: tinte suave de marca */}
       <div
-        className="tf-velo-a absolute -left-[12%] -top-[18%] h-[36rem] w-[36rem] rounded-full blur-[110px]"
+        className="tf-velo-a absolute -left-[12%] -top-[18%] h-[36rem] w-[36rem] rounded-full"
         style={{
           background: `radial-gradient(circle, ${colorConAlfa(colorPrimario, esClaro ? 0.16 : 0.14)}, transparent 70%)`,
         }}
@@ -24,7 +25,7 @@ export default function FondoAmbiental({ colorPrimario }: { colorPrimario: strin
 
       {/* Velo derecho: acento cian/indigo tenue */}
       <div
-        className="tf-velo-b absolute -right-[10%] top-[8%] h-[32rem] w-[32rem] rounded-full blur-[120px]"
+        className="tf-velo-b absolute -right-[10%] top-[8%] h-[32rem] w-[32rem] rounded-full"
         style={{
           background: esClaro
             ? 'radial-gradient(circle, rgba(56, 189, 248, 0.18), transparent 70%)'
@@ -34,7 +35,7 @@ export default function FondoAmbiental({ colorPrimario }: { colorPrimario: strin
 
       {/* Velo inferior central: profundidad serena */}
       <div
-        className="tf-velo-c absolute -bottom-[22%] left-[28%] h-[30rem] w-[38rem] rounded-full blur-[120px]"
+        className="tf-velo-c absolute -bottom-[22%] left-[28%] h-[30rem] w-[38rem] rounded-full"
         style={{
           background: esClaro
             ? 'radial-gradient(circle, rgba(99, 102, 241, 0.12), transparent 70%)'

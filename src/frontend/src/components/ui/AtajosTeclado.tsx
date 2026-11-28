@@ -162,7 +162,6 @@ export default function AtajosTeclado({ activo }: { activo: string }) {
               <ul className="divide-y divide-[var(--tf-borde)] rounded-2xl border border-[var(--tf-borde)] bg-[var(--tf-superficie-2)]">
                 <FilaAtajo teclas={['E']} descripcion="Alternar modo edición del mapa (si tienes permiso)" />
                 <FilaAtajo teclas={['F']} descripcion="Encuadrar todo el mapa en pantalla" />
-                <FilaAtajo teclas={['M']} descripcion="Mostrar u ocultar el minimapa" />
                 <FilaAtajo teclas={['Ctrl', 'Z']} descripcion="Deshacer el último movimiento o borde (en edición)" />
                 <FilaAtajo teclas={['Ctrl', 'Y']} descripcion="Rehacer el cambio deshecho (en edición)" />
                 <FilaAtajo teclas={['Supr']} descripcion="Eliminar el nodo seleccionado (con confirmación)" />

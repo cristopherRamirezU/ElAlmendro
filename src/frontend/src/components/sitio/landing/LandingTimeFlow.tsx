@@ -434,7 +434,7 @@ export default function LandingTimeFlow() {
                       Mapa de nodos y bloqueo secuencial
                     </h3>
                     <p className="mt-2 text-sm leading-relaxed text-[#b6c2e2]">
-                      Vista Horizontal o Vertical, candado de bloqueo secuencial, autoguardado en vivo, deshacer/rehacer (<span className="font-mono text-xs">Ctrl+Z</span> / <span className="font-mono text-xs">Ctrl+Y</span>), minimapa y buscador global.
+                      Vista Horizontal o Vertical, candado de bloqueo secuencial, autoguardado en vivo, deshacer/rehacer (<span className="font-mono text-xs">Ctrl+Z</span> / <span className="font-mono text-xs">Ctrl+Y</span>) y buscador global.
                     </p>
                   </div>
 
