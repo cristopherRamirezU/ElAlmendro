@@ -121,8 +121,14 @@ const TAMANO_MINIMO = 1.35;
 const TAMANO_MAXIMO = 1.75;
 /** Acercamiento al enfocar un proyecto: la escena crece hasta 1 + esto. */
 const ZOOM_FOCO = 0.35;
-/** Desenfoque del resto de la escena con un proyecto enfocado, en px. */
-const DESENFOQUE = 4;
+/**
+ * Desenfoque del resto con un proyecto enfocado: la capa se achica esta
+ * cantidad de veces y se vuelve a estirar. `ctx.filter = blur()` en cada
+ * cuadro se arrastraba en Firefox y en equipos sin aceleracion grafica.
+ */
+const REDUCCION_DESENFOQUE = 5;
+/** Separacion minima entre cuadros: a 120/144 Hz se dibuja uno de cada dos (60-72 fps); a 60-75 Hz, todos. */
+const INTERVALO_CUADRO_MS = 1000 / 80;
 /** Margen para ir del proyecto a su tarjetita, o de la esfera al boton. */
 const RETENER_S = 0.4;
 /** Sobre esta cantidad de tareas, cada punto de la esfera junta varias. */
@@ -674,6 +680,9 @@ export class EscenaConstelacion {
   /** Lienzo aparte para lo que se desenfoca: se desenfoca de una sola vez. */
   private capa: HTMLCanvasElement;
   private ctxCapa: CanvasRenderingContext2D;
+  private capaChica: HTMLCanvasElement;
+  private ctxChica: CanvasRenderingContext2D;
+  private ultimoCuadro = 0;
   /** Fondo elegido y su capa, pre-dibujada al tamano actual del lienzo. */
   private fondoActual: Fondo = 'nebulosa';
   private capaFondo: HTMLCanvasElement | null = null;
@@ -751,13 +760,15 @@ export class EscenaConstelacion {
       this.last = performance.now();
       return;
     }
+    const ahora = performance.now();
+    if (ahora - this.ultimoCuadro < INTERVALO_CUADRO_MS) return;
+    this.ultimoCuadro = ahora;
     try {
-      this.cuadro(performance.now());
+      this.cuadro(ahora);
     } catch (err) {
       if (this.erroresLoop++ < 3) console.error('Constelacion: error al dibujar', err);
     }
   };
-  private puedeDesenfocar = false;
 
   /** Segundos de animacion (las estrellas titilan y el boton brilla con esto). */
   private t = 0;
@@ -812,6 +823,8 @@ export class EscenaConstelacion {
     this.ctx = lienzo.getContext('2d')!;
     this.capa = document.createElement('canvas');
     this.ctxCapa = this.capa.getContext('2d')!;
+    this.capaChica = document.createElement('canvas');
+    this.ctxChica = this.capaChica.getContext('2d')!;
     this.tarjeta = opciones.tarjeta;
     this.tarjeta.inert = true;
     this.filtros = opciones.filtros;
@@ -821,8 +834,6 @@ export class EscenaConstelacion {
     this.mediaMovimiento = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
     this.reducido = this.mediaMovimiento?.matches ?? false;
     this.mediaMovimiento?.addEventListener?.('change', this.alCambiarMovimiento);
-    // Safari antiguo no tiene filtros en el canvas: ahi el resto solo se oscurece.
-    this.puedeDesenfocar = typeof this.ctx.filter === 'string';
 
     lienzo.addEventListener('pointermove', this.alMover);
     lienzo.addEventListener('pointerleave', this.alSalir);
@@ -1059,6 +1070,8 @@ export class EscenaConstelacion {
       c.width = Math.max(1, Math.round(this.W * this.dpr));
       c.height = Math.max(1, Math.round(this.H * this.dpr));
     }
+    this.capaChica.width = Math.max(1, Math.round(this.capa.width / REDUCCION_DESENFOQUE));
+    this.capaChica.height = Math.max(1, Math.round(this.capa.height / REDUCCION_DESENFOQUE));
     this.capaFondo = crearFondo(this.fondoActual, this.W, this.H, this.dpr, this.fuente);
     // Acomodar cuesta con muchos proyectos: mientras se cambia el tamano de
     // la ventana se espera a que pare, y las tarjetas viajan suave a su lugar.
@@ -1309,7 +1322,7 @@ export class EscenaConstelacion {
     }
 
     // Con un proyecto enfocado, todo lo demas va a la capa que se desenfoca.
-    const desenfocar = eFondo > 0.02 && this.puedeDesenfocar;
+    const desenfocar = eFondo > 0.02;
     const g = desenfocar ? this.ctxCapa : ctx;
     if (desenfocar) {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1337,8 +1350,13 @@ export class EscenaConstelacion {
     if (desenfocar) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.filter = `blur(${(eFondo * DESENFOQUE * dpr).toFixed(1)}px)`;
+      const chica = this.capaChica;
+      this.ctxChica.clearRect(0, 0, chica.width, chica.height);
+      this.ctxChica.drawImage(this.capa, 0, 0, chica.width, chica.height);
+      // Nitido debajo y la copia estirada (borrosa) encima, cada vez mas opaca.
       ctx.drawImage(this.capa, 0, 0);
+      ctx.globalAlpha = eFondo;
+      ctx.drawImage(chica, 0, 0, this.lienzo.width, this.lienzo.height);
       ctx.restore();
     }
     if (eFondo > 0.02) {
@@ -1441,15 +1459,15 @@ export class EscenaConstelacion {
       g.fill();
     }
     if (claro) {
-      g.save();
-      g.shadowColor = `rgba(15,23,42,${0.1 * a})`;
-      g.shadowBlur = 12 * sc;
-      g.shadowOffsetY = 4 * sc;
+      // Sombra como una forma corrida y tenue: shadowBlur por tarjeta y por cuadro es caro sin GPU.
+      g.fillStyle = `rgba(15,23,42,${0.06 * a})`;
+      g.beginPath();
+      g.roundRect(X + 1, Y + 4 * sc, w, hh, 10 * sc);
+      g.fill();
       g.fillStyle = `rgba(255,255,255,${0.96 * a})`;
       g.beginPath();
       g.roundRect(X, Y, w, hh, 10 * sc);
       g.fill();
-      g.restore();
       g.strokeStyle = yo ? `rgba(63,107,255,${0.45 + 0.35 * e})` : `rgba(99,102,241,${0.26 * a})`;
     } else {
       g.fillStyle = `rgba(10,15,34,${0.96 * a})`;
