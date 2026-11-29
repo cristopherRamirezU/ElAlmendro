@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { BarChart3 } from 'lucide-react';
 import Marco from '@/components/Marco';
 import EquipoProyecto from '@/components/panel/EquipoProyecto';
 import Modal from '@/components/ui/Modal';
@@ -37,6 +38,8 @@ export default function Panel() {
   const colorPrimario = useColorPrimario();
 
   const [vistaPanel, setVistaPanel] = useState<VistaPanel>('constelacion');
+  // Las métricas personales quedan plegadas: el mapa usa todo el alto hasta que se piden.
+  const [verMetricas, setVerMetricas] = useState(false);
   useEffect(() => {
     try {
       const guardada = window.localStorage.getItem(CLAVE_VISTA_PANEL);
@@ -132,6 +135,24 @@ export default function Panel() {
     : 'Panel de Proyectos';
 
   const selectorVista = (
+    <>
+    {esTrabajador && (
+      <button
+        type="button"
+        onClick={() => setVerMetricas((v) => !v)}
+        aria-expanded={verMetricas}
+        aria-controls="metricas-personales"
+        title={verMetricas ? 'Ocultar mis métricas' : 'Ver mis métricas'}
+        className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
+          verMetricas
+            ? 'border-[var(--tf-borde-fuerte)] bg-[var(--tf-hover)] text-[var(--tf-texto)]'
+            : 'border-[var(--tf-borde)] bg-[var(--tf-superficie)] text-[var(--tf-texto-tenue)] hover:text-[var(--tf-texto)]'
+        }`}
+      >
+        <BarChart3 size={15} aria-hidden />
+        <span className="hidden xl:inline">Mis métricas</span>
+      </button>
+    )}
     <div
       role="group"
       aria-label="Modo de visualización de proyectos"
@@ -166,6 +187,7 @@ export default function Panel() {
         );
       })}
     </div>
+    </>
   );
 
   return (
@@ -261,8 +283,8 @@ export default function Panel() {
       )}
 
       {/* -------------------- Tarjetas de rendimiento del Trabajador -------------------- */}
-      {esTrabajador && (
-        <div className="mb-8 space-y-3">
+      {esTrabajador && verMetricas && (
+        <div id="metricas-personales" className="mb-8 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--tf-texto-tenue)]">
               Métricas de Desempeño Personal
