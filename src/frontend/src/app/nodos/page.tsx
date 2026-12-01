@@ -444,8 +444,34 @@ function Nodos() {
     [proyectoId, aplicarDatosMapa],
   );
 
+  const proyectoAnteriorRef = useRef<string | null>(proyectoId);
+  const limpiarHistorialRef = useRef<() => void>(() => undefined);
+
   useEffect(() => {
     if (!proyectoId) return;
+
+    // Solo reinicia el estado del mapa anterior si realmente cambio el proyecto
+    // (y SIEMPRE antes de leer la cache o cargar el nuevo proyecto).
+    if (proyectoAnteriorRef.current !== proyectoId) {
+      proyectoAnteriorRef.current = proyectoId;
+      limpiarHistorialRef.current();
+      setEditando(false);
+      setNodoSeleccionadoId(null);
+      setAristaSeleccionada(null);
+      setArrastre(null);
+      setExpandido(new Set());
+      setExpandidoRaiz(true);
+      setMedidas({});
+      setCargas(0);
+      setEncuadreVersion(0);
+      setEstadoGuardado('inactivo');
+      setEntrada(null);
+      miembrosRef.current = [];
+      proyectoAnimado.current = null;
+      tareaEnfocada.current = null;
+      primerEncuadreProyectoRef.current = null;
+    }
+
     const clave = queryKeys.nodos(proyectoId);
     const enCache = queryClient.getQueryData<CacheMapaNodos>(clave);
     const estado = queryClient.getQueryState(clave);
@@ -1021,25 +1047,7 @@ function Nodos() {
     alPedirEliminar: setNodoPorEliminar,
   });
 
-  // Al cambiar de proyecto se reinicia el estado propio del mapa anterior.
-  useEffect(() => {
-    limpiarHistorial();
-    setEditando(false);
-    setNodoSeleccionadoId(null);
-    setAristaSeleccionada(null);
-    setArrastre(null);
-    setExpandido(new Set());
-    setExpandidoRaiz(true);
-    setMedidas({});
-    setCargas(0);
-    setEncuadreVersion(0);
-    setEstadoGuardado('inactivo');
-    setEntrada(null);
-    miembrosRef.current = [];
-    proyectoAnimado.current = null;
-    tareaEnfocada.current = null;
-    primerEncuadreProyectoRef.current = null;
-  }, [proyectoId, limpiarHistorial]);
+  limpiarHistorialRef.current = limpiarHistorial;
 
   /*
    * Medidas de cada burbuja segun React Flow. Como los nodos se rearman en cada
