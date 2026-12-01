@@ -8,8 +8,7 @@
   },
   "workspaces": [
     "src/backend",
-    "src/frontend",
-    "src/shared"
+    "src/frontend"
   ],
   "scripts": {
     "infra:up": "docker compose -f docker/docker-compose.yml --env-file .env up -d",
@@ -28,6 +27,7 @@
     "test": "npm run test -w @timeflow/api && npm run test -w @timeflow/web",
     "test:api": "npm run test -w @timeflow/api",
     "test:web": "npm run test -w @timeflow/web",
+    "test:e2e": "npm run test:e2e -w @timeflow/web",
     "test:cov": "npm run test:cov -w @timeflow/api"
   }
 }

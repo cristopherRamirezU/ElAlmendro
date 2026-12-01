@@ -33,7 +33,9 @@ next-env.d.ts
 # TypeScript
 *.tsbuildinfo
 
-# Cobertura de pruebas (reporte generado)
+# Cobertura y reportes de pruebas (generados)
 coverage/
+src/frontend/playwright-report/
+src/frontend/test-results/
 # Lo escribe deploy/update.sh en cada despliegue.
 src/frontend/public/version.json
