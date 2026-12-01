@@ -205,7 +205,41 @@ function rutaEnCajas(
   const nx = xs.length;
   const ny = ys.length;
   const indice = (i: number, j: number) => j * nx + i;
-  const libre = (x: number, y: number) => !rects.some((r) => adentroDe(x, y, r));
+
+  // Precomputa en O(R * (nx + ny)) que puntos y tramos quedan libres en la grilla,
+  // evitando escanear todos los rectangulos en cada paso de Dijkstra.
+  const totalPuntos = nx * ny;
+  const libreNodo = new Uint8Array(totalPuntos).fill(1);
+  const libreHoriz = new Uint8Array(totalPuntos).fill(1);
+  const libreVert = new Uint8Array(totalPuntos).fill(1);
+
+  for (const r of rects) {
+    const iPts: number[] = [];
+    for (let i = 0; i < nx; i++) {
+      if (xs[i] > r.izq && xs[i] < r.der) iPts.push(i);
+    }
+    const jPts: number[] = [];
+    for (let j = 0; j < ny; j++) {
+      if (ys[j] > r.arr && ys[j] < r.aba) jPts.push(j);
+    }
+    for (const j of jPts) {
+      const fila = j * nx;
+      for (const i of iPts) libreNodo[fila + i] = 0;
+    }
+    for (let i = 0; i < nx - 1; i++) {
+      const mx = (xs[i] + xs[i + 1]) / 2;
+      if (mx > r.izq && mx < r.der) {
+        for (const j of jPts) libreHoriz[j * nx + i] = 0;
+      }
+    }
+    for (let j = 0; j < ny - 1; j++) {
+      const my = (ys[j] + ys[j + 1]) / 2;
+      if (my > r.arr && my < r.aba) {
+        const fila = j * nx;
+        for (const i of iPts) libreVert[fila + i] = 0;
+      }
+    }
+  }
 
   const iA = xs.indexOf(Math.round(a.x * 10) / 10);
   const jA = ys.indexOf(Math.round(a.y * 10) / 10);
@@ -247,11 +281,18 @@ function rutaEnCajas(
       const ni = i + PASOS[d].di;
       const nj = j + PASOS[d].dj;
       if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
-      if (!libre(xs[ni], ys[nj])) continue;
-      if (!libre((xs[i] + xs[ni]) / 2, (ys[j] + ys[nj]) / 2)) continue;
+      const idxSiguiente = nj * nx + ni;
+      if (!libreNodo[idxSiguiente]) continue;
+      if (PASOS[d].di !== 0) {
+        const minI = ni < i ? ni : i;
+        if (!libreHoriz[j * nx + minI]) continue;
+      } else {
+        const minJ = nj < j ? nj : j;
+        if (!libreVert[minJ * nx + i]) continue;
+      }
       const largo = Math.abs(xs[ni] - xs[i]) + Math.abs(ys[nj] - ys[j]);
       const nuevo = c + largo + (d === dir ? 0 : COSTO_GIRO);
-      const siguiente = indice(ni, nj) * 4 + d;
+      const siguiente = idxSiguiente * 4 + d;
       if (nuevo < costo[siguiente]) {
         costo[siguiente] = nuevo;
         previo[siguiente] = estado;
@@ -312,7 +353,7 @@ function rutaCruza(ruta: Punto[], cajas: Caja[]) {
 }
 
 /** Trazo SVG de una polilinea con las esquinas redondeadas. */
-function trazoConEsquinas(puntos: Punto[], radio = 10): string {
+export function trazoConEsquinas(puntos: Punto[], radio = 10): string {
   // Fuera los puntos repetidos o alineados con sus vecinos.
   const limpios: Punto[] = [];
   for (const p of puntos) {
@@ -329,6 +370,9 @@ function trazoConEsquinas(puntos: Punto[], radio = 10): string {
     limpios.push(p);
   }
 
+  if (limpios.length === 0) return '';
+  if (limpios.length === 1) return `M${limpios[0].x},${limpios[0].y}`;
+
   let trazo = `M${limpios[0].x},${limpios[0].y}`;
   for (let k = 1; k < limpios.length - 1; k++) {
     const antes = limpios[k - 1];
@@ -336,6 +380,7 @@ function trazoConEsquinas(puntos: Punto[], radio = 10): string {
     const despues = limpios[k + 1];
     const largoAntes = Math.hypot(p.x - antes.x, p.y - antes.y);
     const largoDespues = Math.hypot(despues.x - p.x, despues.y - p.y);
+    if (largoAntes < 1e-6 || largoDespues < 1e-6) continue;
     const r = Math.min(radio, largoAntes / 2, largoDespues / 2);
     const desde = { x: p.x - ((p.x - antes.x) / largoAntes) * r, y: p.y - ((p.y - antes.y) / largoAntes) * r };
     const hasta = { x: p.x + ((despues.x - p.x) / largoDespues) * r, y: p.y + ((despues.y - p.y) / largoDespues) * r };
@@ -363,6 +408,7 @@ export function trazarArista({
   origenId,
   destinoId,
   cajas,
+  soloCurva = false,
 }: {
   inicio: Punto;
   ladoInicio: Position;
@@ -371,10 +417,12 @@ export function trazarArista({
   origenId: string;
   destinoId: string;
   cajas: Caja[];
+  soloCurva?: boolean;
 }): string {
   const c1 = puntoControl(ladoInicio, inicio, fin);
   const c2 = puntoControl(ladoFin, fin, inicio);
   const curva = `M${inicio.x},${inicio.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${fin.x},${fin.y}`;
+  if (soloCurva) return curva;
 
   const propias = cajas.filter((c) => c.id === origenId || c.id === destinoId);
   const ajenas = cajas.filter((c) => c.id !== origenId && c.id !== destinoId);

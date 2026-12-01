@@ -4,26 +4,35 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ReactFlow, Controls, Connection, ConnectionMode, Edge, Node, NodeMouseHandler, OnEdgesChange, OnNodeDrag,
+  ReactFlow, Controls, ConnectionMode, Edge, Node, NodeMouseHandler, OnEdgesChange, OnNodeDrag,
   OnNodesChange, Position, ReactFlowInstance, useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlertCircle, ArrowLeft, Check, Loader2, Maximize2, Redo2, Trash2, Undo2 } from 'lucide-react';
-import Marco, { ControlesUsuarioBarra } from '@/components/Marco';
+import { Trash2 } from 'lucide-react';
+import Marco from '@/components/Marco';
 import NodoTarea, { DatosNodoTarea } from '@/components/nodos/NodoTarea';
 import NodoRaiz, { DatosNodoRaiz } from '@/components/nodos/NodoRaiz';
 import AristaMapa, { DatosAristaMapa } from '@/components/nodos/AristaMapa';
+import BarraControlesMapa, { EstadoGuardadoMapa } from '@/components/nodos/BarraControlesMapa';
+import PanelEdicionArista from '@/components/nodos/PanelEdicionArista';
+import {
+  CambioPosiciones,
+  EntradaHistorial,
+  useHistorialMapa,
+} from '@/components/nodos/hooks/useHistorialMapa';
+import { NODO_RAIZ_ID, useReconexionAristas } from '@/components/nodos/hooks/useReconexionAristas';
+import { useAtajosMapa } from '@/components/nodos/hooks/useAtajosMapa';
 import { type Ancla, idManilla } from '@/components/nodos/orientacion';
 import PanelTarea from '@/components/nodos/PanelTarea';
 import Modal from '@/components/ui/Modal';
 import ModalConfirmacion from '@/components/ui/ModalConfirmacion';
-import Selector from '@/components/ui/Selector';
 import { EsqueletoMapa, EsqueletoPagina } from '@/components/ui/Esqueleto';
 import { useToast } from '@/components/ui/Toast';
 import { llenadoDeBolsa } from '@/components/tesoro/llenado';
 import { api, ErrorApi, MiembroProyecto, ProyectoItem, Sesion } from '@/lib/api';
-import { guardarDatoCache, invalidarCacheDatos, leerDatoCache } from '@/lib/cacheDatos';
-import { estadoDeActividad, tiempoRelativo } from '@/lib/formato';
+import { queryClient } from '@/lib/queryClient';
+import { queryKeys } from '@/lib/queryKeys';
+import { tiempoRelativo } from '@/lib/formato';
 import { ContextoEquipoUsuario, Derivacion, NodoActividad } from '@/lib/tipos';
 import {
   ALTO_NODO,
@@ -35,14 +44,12 @@ import {
   conLados,
   conPosicion,
   desplazamientoRespectoDelPadre,
-  LadoLinea,
   LadosFijados,
   ladosGuardados,
+  obtenerDescendientes,
   Orientacion,
   posicionGuardada,
   posicionInsignia,
-  Punto,
-  validarCambioPadre,
 } from '@/lib/mapaMental';
 import { Caja, ladosEnfrentados } from '@/lib/rutasAristas';
 import { useSesion, useTienePermiso } from '@/lib/sesion';
@@ -52,29 +59,9 @@ import { useColorPrimario } from '@/lib/color';
 import { useTemaFondo } from '@/lib/tema';
 import { leerCacheSesion, guardarCacheSesion } from '@/lib/cacheSesion';
 import { esFondoMapaClaro, FondoMapa, fondoMapaValido } from '@/lib/fondosMapa';
-import { fuenteTitulo } from '@/lib/fuentes';
-import SelectorFondo from '@/components/nodos/SelectorFondo';
 import { DecoracionFondo, estiloFondoMapa, PuntosFondo } from '@/components/nodos/FondoMapa';
 
-const RAIZ = 'raiz-proyecto';
-
-/** Un movimiento del mapa: que posicion queda en cada nodo (`null` = automatica). */
-interface CambioPosiciones {
-  orientacion: Orientacion;
-  cambios: { id: string; posicion: Punto | null }[];
-}
-
-type EntradaHistorial =
-  | { tipo: 'posiciones'; antes: CambioPosiciones; despues: CambioPosiciones }
-  | {
-      tipo: 'lados';
-      orientacion: Orientacion;
-      destinoId: string;
-      antes: LadosFijados | null;
-      despues: LadosFijados | null;
-    };
-
-type EstadoGuardadoMapa = 'inactivo' | 'guardando' | 'guardado' | 'error';
+const RAIZ = NODO_RAIZ_ID;
 
 interface CacheMapaNodos {
   actividades: NodoActividad[];
@@ -117,6 +104,8 @@ const PASO_ENTRADA = 0.18;
  */
 const ENCUADRE = { padding: 0.25, maxZoom: 1.15, minZoom: 0.35 };
 const TIPOS_ARISTA = { mapa: AristaMapa };
+const ESTILO_LIENZO: React.CSSProperties = { background: 'transparent' };
+const PRO_OPTIONS = { hideAttribution: true };
 const CLAVE_ORIENTACION = 'tf_nodos_orientacion';
 
 /**
@@ -140,16 +129,6 @@ const TEXTOS_ACCESIBLES = {
   'handle.ariaLabel': 'Punto de conexión',
 };
 
-/** Opciones del panel de la linea seleccionada ('' = la elige el mapa). */
-const OPCIONES_LADO: { valor: LadoLinea | ''; texto: string }[] = [
-  { valor: '', texto: 'Automático' },
-  { valor: 'top', texto: 'Arriba' },
-  { valor: 'bottom', texto: 'Abajo' },
-  { valor: 'left', texto: 'Izquierda' },
-  { valor: 'right', texto: 'Derecha' },
-];
-
-/** El borde de una manilla a partir de su id ("salida-top" -> "top"). */
 /** Margen que se deja bajo el mapa para aprovechar al máximo la pantalla. */
 const MARGEN_BAJO_MAPA = 12;
 /** Alto minimo del mapa en pantallas bajas: debajo de esto la pagina se desplaza. */
@@ -199,16 +178,6 @@ function CajaMapa({
     </div>
   );
 }
-
-function ladoDeManilla(id: string | null | undefined): LadoLinea | undefined {
-  const lado = id?.split('-')[1];
-  return lado === 'top' || lado === 'right' || lado === 'bottom' || lado === 'left' ? lado : undefined;
-}
-
-const ORIENTACIONES: { valor: Orientacion; texto: string; icono: string; titulo: string }[] = [
-  { valor: 'horizontal', texto: 'Horizontal', icono: '→', titulo: 'De izquierda a derecha' },
-  { valor: 'vertical', texto: 'Vertical', icono: '↓', titulo: 'De arriba a abajo' },
-];
 
 /** US-05 y US-06 — mapa mental de tareas del proyecto y sus derivaciones. */
 export default function Pagina() {
@@ -265,8 +234,11 @@ function Nodos() {
   const [actividades, setActividades] = useState<NodoActividad[]>([]);
   const [derivaciones, setDerivaciones] = useState<Derivacion[]>([]);
   const [miembros, setMiembros] = useState<MiembroProyecto[]>([]);
+  const miembrosRef = useRef<MiembroProyecto[]>([]);
   const [aviso, setAviso] = useState<string | null>(null);
   const [cargas, setCargas] = useState(0);
+  const [encuadreVersion, setEncuadreVersion] = useState(0);
+  const primerEncuadreProyectoRef = useRef<string | null>(null);
   const [buscandoProyecto, setBuscandoProyecto] = useState(!proyectoId);
 
   // Indicador discreto en tiempo real del autoguardado en el editor.
@@ -313,24 +285,30 @@ function Nodos() {
 
   // Linea seleccionada en modo edicion: su panel deja elegir sus bordes.
   const [aristaSeleccionada, setAristaSeleccionada] = useState<string | null>(null);
-  // Linea cuyo extremo se esta arrastrando: solo puede soltarse en sus mismos
-  // nodos. Mientras tanto los bordes reciben el extremo y se anota donde esta
-  // el puntero, para pegar la linea en el punto exacto donde se suelta.
-  const reconectando = useRef<Edge | null>(null);
-  const [recibiendoExtremo, setRecibiendoExtremo] = useState(false);
-  const ultimoPuntero = useRef<{ x: number; y: number } | null>(null);
+  const guardadoEnVueloRef = useRef<Promise<unknown>>(Promise.resolve());
+  const rafArrastreRef = useRef<number | null>(null);
+  const arrastrePendienteRef = useRef<{ id: string; x: number; y: number } | null>(null);
+  const nodosArrastrePunteroRef = useRef<Set<string>>(new Set());
   const instanciaMapa = useRef<ReactFlowInstance | null>(null);
   const [arrastre, setArrastre] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [historial, setHistorial] = useState<EntradaHistorial[]>([]);
-  const [futuro, setFuturo] = useState<EntradaHistorial[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (rafArrastreRef.current !== null) cancelAnimationFrame(rafArrastreRef.current);
+    };
+  }, []);
 
   // Si entra a /nodos sin proyectoId, redirigir automáticamente a la tarea activa o su primer proyecto
   useEffect(() => {
     if (!proyectoId) {
       setBuscandoProyecto(true);
-      api
-        .get<Sesion | null>('/sesiones/activa')
-        .then((s) => {
+      let vigente = true;
+      Promise.all([
+        api.get<Sesion | null>('/sesiones/activa').catch(() => null),
+        api.get<ProyectoItem[]>('/proyectos/mios').catch(() => [] as ProyectoItem[]),
+      ])
+        .then(([s, projs]) => {
+          if (!vigente) return;
           if (s?.actividad?.proyectoId) {
             const nom = s.actividad.proyecto?.nombre || 'Proyecto';
             router.replace(
@@ -338,22 +316,20 @@ function Nodos() {
                 nom,
               )}&tarea=${s.actividad.id}`,
             );
+          } else if (projs && projs.length > 0) {
+            router.replace(
+              `/nodos?proyectoId=${projs[0].id}&nombre=${encodeURIComponent(projs[0].nombre)}`,
+            );
           } else {
-            api
-              .get<ProyectoItem[]>('/proyectos/mios')
-              .then((projs) => {
-                if (projs && projs.length > 0) {
-                  router.replace(
-                    `/nodos?proyectoId=${projs[0].id}&nombre=${encodeURIComponent(projs[0].nombre)}`,
-                  );
-                } else {
-                  setBuscandoProyecto(false);
-                }
-              })
-              .catch(() => setBuscandoProyecto(false));
+            setBuscandoProyecto(false);
           }
         })
-        .catch(() => setBuscandoProyecto(false));
+        .catch(() => {
+          if (vigente) setBuscandoProyecto(false);
+        });
+      return () => {
+        vigente = false;
+      };
     }
   }, [proyectoId, router]);
 
@@ -410,10 +386,16 @@ function Nodos() {
 
   const aplicarDatosMapa = useCallback(
     (datosMapa: CacheMapaNodos) => {
+      miembrosRef.current = datosMapa.miembros;
       setActividades(datosMapa.actividades);
       setDerivaciones(datosMapa.derivaciones);
       setMiembros(datosMapa.miembros);
+      setArrastre(null);
       setCargas((c) => c + 1);
+      if (proyectoId && primerEncuadreProyectoRef.current !== proyectoId) {
+        primerEncuadreProyectoRef.current = proyectoId;
+        setEncuadreVersion((v) => v + 1);
+      }
       setAviso(null);
 
       // Si hay una tarea en el parametro de la URL, seleccionarla y expandir su linaje
@@ -436,32 +418,41 @@ function Nodos() {
         }
       }
     },
-    [tareaParam],
+    [proyectoId, tareaParam],
   );
 
-  const cargar = useCallback(async () => {
-    if (!proyectoId) return;
-    const [d, listaMiembros] = await Promise.all([
-      api.get<{ actividades: NodoActividad[]; derivaciones: Derivacion[] }>(
-        `/nodos?proyectoId=${proyectoId}`,
-      ),
-      api.get<MiembroProyecto[]>(`/proyectos/${proyectoId}/miembros`).catch(() => [] as MiembroProyecto[]),
-    ]);
-    const snapshot: CacheMapaNodos = {
-      actividades: d.actividades,
-      derivaciones: d.derivaciones,
-      miembros: listaMiembros,
-    };
-    guardarDatoCache(`nodos:${proyectoId}`, snapshot);
-    aplicarDatosMapa(snapshot);
-  }, [proyectoId, aplicarDatosMapa]);
+  const cargar = useCallback(
+    async (opciones?: { conMiembros?: boolean }) => {
+      if (!proyectoId) return;
+      const pedirMiembros = opciones?.conMiembros ?? miembrosRef.current.length === 0;
+      const [d, listaMiembros] = await Promise.all([
+        api.get<{ actividades: NodoActividad[]; derivaciones: Derivacion[] }>(
+          `/nodos?proyectoId=${proyectoId}`,
+        ),
+        pedirMiembros
+          ? api.get<MiembroProyecto[]>(`/proyectos/${proyectoId}/miembros`).catch(() => [] as MiembroProyecto[])
+          : Promise.resolve(miembrosRef.current),
+      ]);
+      const snapshot: CacheMapaNodos = {
+        actividades: d.actividades,
+        derivaciones: d.derivaciones,
+        miembros: listaMiembros,
+      };
+      queryClient.setQueryData(queryKeys.nodos(proyectoId), snapshot);
+      aplicarDatosMapa(snapshot);
+    },
+    [proyectoId, aplicarDatosMapa],
+  );
 
   useEffect(() => {
     if (!proyectoId) return;
-    const enCache = leerDatoCache<CacheMapaNodos>(`nodos:${proyectoId}`);
+    const clave = queryKeys.nodos(proyectoId);
+    const enCache = queryClient.getQueryData<CacheMapaNodos>(clave);
+    const estado = queryClient.getQueryState(clave);
+    const actualizadaEn = estado?.dataUpdatedAt ?? 0;
     if (enCache) {
-      aplicarDatosMapa(enCache.datos);
-      if (Date.now() - enCache.actualizadaEn < 10_000) return;
+      aplicarDatosMapa(enCache);
+      if (!estado?.isInvalidated && actualizadaEn && Date.now() - actualizadaEn < 10_000) return;
     }
     cargar().catch((err) => {
       if (err instanceof ErrorApi && err.estado === 401) router.replace('/login');
@@ -491,9 +482,11 @@ function Nodos() {
   // por el panel: sin esto el porcentaje del nodo quedaba desfasado hasta
   // recargar la pagina.
   const { version: versionTesoro } = useTesoro();
+  const versionTesoroVista = useRef(versionTesoro);
   useEffect(() => {
-    if (versionTesoro === 0) return;
-    cargar().catch(() => undefined);
+    if (versionTesoro === versionTesoroVista.current) return;
+    versionTesoroVista.current = versionTesoro;
+    cargar({ conMiembros: false }).catch(() => undefined);
   }, [versionTesoro, cargar]);
 
   const agregarTarea = useCallback(
@@ -501,6 +494,9 @@ function Nodos() {
       if (!proyectoId) return;
       try {
         await api.post('/actividades', { proyectoId, titulo, actividadPadreId });
+        // Espera a que cualquier guardado de posicion/lados en vuelo termine
+        // antes de recargar, evitando pisar cambios recien hechos en edicion.
+        await guardadoEnVueloRef.current.catch(() => undefined);
         // Al agregar una hija se despliega su padre, para que la tarea nueva
         // quede visible de inmediato en vez de perderse en una rama cerrada.
         if (actividadPadreId) {
@@ -508,7 +504,7 @@ function Nodos() {
         } else {
           setExpandidoRaiz(true);
         }
-        await cargar();
+        await cargar({ conMiembros: false });
       } catch (err) {
         setAviso(err instanceof ErrorApi ? err.message : 'No se pudo crear la tarea.');
       }
@@ -525,8 +521,9 @@ function Nodos() {
       if (!proyectoId) return 'No hay un proyecto abierto.';
       try {
         await api.post('/actividades', { proyectoId, titulo, responsableId });
+        await guardadoEnVueloRef.current.catch(() => undefined);
         setExpandidoRaiz(true);
-        await cargar();
+        await cargar({ conMiembros: false });
         return null;
       } catch (err) {
         return err instanceof ErrorApi ? err.message : 'No se pudo crear la tarea.';
@@ -679,23 +676,31 @@ function Nodos() {
   ]);
 
   /** Ramas de cada tarea: al arrastrar un padre lo acompanan sus descendientes. */
+  const hijosPorPadre = useMemo(() => {
+    const mapa = new Map<string, string[]>();
+    for (const a of actividades) {
+      if (!a.actividadPadreId) continue;
+      const lista = mapa.get(a.actividadPadreId);
+      if (lista) lista.push(a.id);
+      else mapa.set(a.actividadPadreId, [a.id]);
+    }
+    return mapa;
+  }, [actividades]);
+
   const descendientes = useCallback(
     (id: string) => {
-      const hijosPorPadre = new Map<string, string[]>();
-      for (const a of actividades) {
-        if (!a.actividadPadreId) continue;
-        hijosPorPadre.set(a.actividadPadreId, [...(hijosPorPadre.get(a.actividadPadreId) ?? []), a.id]);
-      }
       const resultado = new Set<string>();
       const pendientes = [...(hijosPorPadre.get(id) ?? [])];
       while (pendientes.length) {
         const actual = pendientes.pop()!;
+        if (resultado.has(actual)) continue;
         resultado.add(actual);
-        pendientes.push(...(hijosPorPadre.get(actual) ?? []));
+        const hijos = hijosPorPadre.get(actual);
+        if (hijos) pendientes.push(...hijos);
       }
       return resultado;
     },
-    [actividades],
+    [hijosPorPadre],
   );
 
   // La burbuja arrastrada sigue al puntero y su rama visible la acompana.
@@ -719,6 +724,7 @@ function Nodos() {
    * todas las burbujas para rodear las que le queden en medio. De paso se
    * anota que bordes usa cada nodo, para mostrar ahi su manilla.
    */
+  const enArrastre = arrastre !== null;
   const { aristasVisibles, anclasPorNodo } = useMemo(() => {
     const cajas: Caja[] = nodosVisibles.map((n) => ({
       id: n.id,
@@ -729,7 +735,7 @@ function Nodos() {
     }));
     const porId = new Map(cajas.map((c) => [c.id, c]));
     const actividadPorId = new Map(actividades.map((a) => [a.id, a]));
-    const datos: DatosAristaMapa = { cajas };
+    const datos: DatosAristaMapa = { cajas, enArrastre };
     const anclasPorNodo = new Map<string, Ancla[]>();
     const anotar = (id: string, ancla: Ancla) => {
       const lista = anclasPorNodo.get(id) ?? [];
@@ -760,12 +766,12 @@ function Nodos() {
         data: { ...datos, fraccionSalida, fraccionEntrada },
         selected: seleccionada,
         style: seleccionada
-          ? { ...arista.style, strokeWidth: 4, opacity: 1, filter: 'drop-shadow(0 0 4px rgba(251,191,36,.9))' }
+          ? { ...arista.style, stroke: '#fbbf24', strokeWidth: 4, opacity: 1 }
           : arista.style,
       };
     });
     return { aristasVisibles, anclasPorNodo };
-  }, [aristas, nodosVisibles, orientacion, actividades, aristaSeleccionada]);
+  }, [aristas, nodosVisibles, orientacion, actividades, aristaSeleccionada, enArrastre]);
 
   /**
    * Persiste los bordes fijados de la linea que llega a `destinoId` con indicador
@@ -780,13 +786,16 @@ function Nodos() {
       const actual = actividades.find((a) => a.id === destinoId);
       if (actual) conLadosLinea(conLados(actual, orientacionObjetivo, limpios));
       notificarGuardado('guardando');
-      return api
-        .patch('/actividades/lados', {
-          orientacion: orientacionObjetivo,
-          cambios: [{ id: destinoId, lados: limpios }],
-        })
+      const peticion = guardadoEnVueloRef.current
+        .catch(() => undefined)
+        .then(() =>
+          api.patch('/actividades/lados', {
+            orientacion: orientacionObjetivo,
+            cambios: [{ id: destinoId, lados: limpios }],
+          }),
+        )
         .then(() => {
-          if (proyectoId) invalidarCacheDatos(`nodos:${proyectoId}`);
+          if (proyectoId) void queryClient.invalidateQueries({ queryKey: queryKeys.nodos(proyectoId) });
           notificarGuardado('guardado');
         })
         .catch((err) => {
@@ -795,12 +804,74 @@ function Nodos() {
             persistirLados(destinoId, orientacionObjetivo, limpios).catch(() => undefined);
           });
           setAviso(err instanceof ErrorApi ? err.message : 'No se pudo guardar el borde de la línea.');
-          cargar().catch(() => undefined);
+          cargar({ conMiembros: false }).catch(() => undefined);
           throw err;
         });
+      guardadoEnVueloRef.current = peticion;
+      return peticion;
     },
-    [actividades, cargar, notificarGuardado],
+    [actividades, proyectoId, cargar, notificarGuardado],
   );
+
+  /**
+   * Aplica un movimiento al instante y lo guarda para todo el equipo. Si el
+   * servidor lo rechaza, se recarga el mapa tal como quedo guardado.
+   */
+  const aplicarCambios = useCallback(
+    (cambio: CambioPosiciones) => {
+      const porId = new Map(cambio.cambios.map((c) => [c.id, c.posicion]));
+      setActividades((prev) =>
+        prev.map((a) =>
+          porId.has(a.id)
+            ? { ...a, posicionNodo: conPosicion(a, cambio.orientacion, porId.get(a.id)!) }
+            : a,
+        ),
+      );
+      notificarGuardado('guardando');
+      const peticion = guardadoEnVueloRef.current
+        .catch(() => undefined)
+        .then(() => api.patch('/actividades/posiciones', cambio))
+        .then(() => {
+          if (proyectoId) void queryClient.invalidateQueries({ queryKey: queryKeys.nodos(proyectoId) });
+          notificarGuardado('guardado');
+        })
+        .catch((err) => {
+          notificarGuardado('error', () => {
+            aplicarCambios(cambio).catch(() => undefined);
+          });
+          setAviso(err instanceof ErrorApi ? err.message : 'No se pudo guardar la posición.');
+          cargar({ conMiembros: false }).catch(() => undefined);
+          throw err;
+        });
+      guardadoEnVueloRef.current = peticion;
+      return peticion;
+    },
+    [proyectoId, cargar, notificarGuardado],
+  );
+
+  const ejecutarEntrada = useCallback(
+    (entradaHist: EntradaHistorial, direccion: 'deshacer' | 'rehacer') => {
+      if (entradaHist.tipo === 'posiciones') {
+        const cambio = direccion === 'deshacer' ? entradaHist.antes : entradaHist.despues;
+        return aplicarCambios(cambio);
+      }
+      const lados = direccion === 'deshacer' ? entradaHist.antes : entradaHist.despues;
+      return persistirLados(entradaHist.destinoId, entradaHist.orientacion, lados);
+    },
+    [aplicarCambios, persistirLados],
+  );
+
+  const {
+    historial,
+    futuro,
+    registrar: registrarHistorial,
+    revertirRegistro,
+    deshacer,
+    rehacer,
+    deshacerRef,
+    podarNodos,
+    limpiarHistorial,
+  } = useHistorialMapa(ejecutarEntrada);
 
   const guardarLados = useCallback(
     (destinoId: string, lados: LadosFijados | null) => {
@@ -814,64 +885,26 @@ function Nodos() {
         antes,
         despues,
       };
-      setHistorial((h) => [...h.slice(-49), entradaHist]);
-      setFuturo([]);
-      persistirLados(destinoId, orientacion, despues).catch(() =>
-        setHistorial((h) => h.filter((x) => x !== entradaHist)),
-      );
+      registrarHistorial(entradaHist);
+      persistirLados(destinoId, orientacion, despues).catch(() => revertirRegistro(entradaHist));
     },
-    [actividades, orientacion, persistirLados],
+    [actividades, orientacion, persistirLados, registrarHistorial, revertirRegistro],
   );
 
-  /**
-   * Donde (0 a 1 a lo largo del borde) quedo el puntero al soltar el extremo,
-   * segun la caja real del nodo. Se deja un margen para que no quede en la
-   * esquina misma.
-   */
-  const fraccionEnBorde = useCallback(
-    (nodoId: string, lado: LadoLinea) => {
-      const puntero = ultimoPuntero.current;
-      const instancia = instanciaMapa.current;
-      const nodo = nodosVisibles.find((n) => n.id === nodoId);
-      if (!puntero || !instancia || !nodo) return 0.5;
-      const p = instancia.screenToFlowPosition(puntero);
-      const ancho = nodoId === RAIZ ? ANCHO_RAIZ : ANCHO_NODO;
-      const alto = nodoId === RAIZ ? ALTO_RAIZ : ALTO_NODO;
-      const crudo =
-        lado === 'top' || lado === 'bottom' ? (p.x - nodo.position.x) / ancho : (p.y - nodo.position.y) / alto;
-      return Math.round(Math.min(0.94, Math.max(0.06, crudo)) * 1000) / 1000;
-    },
-    [nodosVisibles],
-  );
-
-  /** Soltar el extremo de una linea en otro punto de un borde del mismo nodo lo fija ahi. */
-  const alReconectar = useCallback(
-    (vieja: Edge, nueva: Connection) => {
-      if (nueva.source !== vieja.source || nueva.target !== vieja.target) {
-        setAviso('Suelta el extremo en otro borde del mismo nodo: aquí solo se elige por dónde sale o llega la línea.');
-        return;
-      }
-      // El extremo se solto sobre la franja de un borde ("borde-top", ...).
-      const extremo = nueva.sourceHandle?.startsWith('borde-')
-        ? 'salida'
-        : nueva.targetHandle?.startsWith('borde-')
-          ? 'entrada'
-          : null;
-      if (!extremo) return;
-      const lado = ladoDeManilla(extremo === 'salida' ? nueva.sourceHandle : nueva.targetHandle);
-      if (!lado) return;
-      const nodoId = extremo === 'salida' ? vieja.source : vieja.target;
-      const actuales = ladosGuardados(actividades.find((a) => a.id === vieja.target), orientacion);
-      const lados: LadosFijados = { ...actuales };
-      lados[extremo] = lado;
-      const fraccion = fraccionEnBorde(nodoId, lado);
-      if (extremo === 'salida') lados.salidaPos = fraccion;
-      else lados.entradaPos = fraccion;
-      setAviso(null);
-      guardarLados(vieja.target, lados);
-    },
-    [actividades, orientacion, guardarLados, fraccionEnBorde],
-  );
+  const {
+    recibiendoExtremo,
+    alIniciarReconexion,
+    alTerminarReconexion,
+    alReconectar,
+    esConexionValida,
+  } = useReconexionAristas({
+    actividades,
+    orientacion,
+    nodosVisibles,
+    instanciaMapa,
+    guardarLados,
+    setAviso,
+  });
 
   /** La seleccion de lineas (clic o teclado) vive aqui: el mapa no guarda la suya. */
   const alCambiarAristas: OnEdgesChange = useCallback((cambios) => {
@@ -895,98 +928,37 @@ function Nodos() {
     ? ladosGuardados(actividades.find((a) => a.id === lineaSeleccionada.target), orientacion)
     : {};
 
-  /**
-   * Aplica un movimiento al instante y lo guarda para todo el equipo. Si el
-   * servidor lo rechaza, se recarga el mapa tal como quedo guardado.
-   */
-  const aplicarCambios = useCallback(
-    (cambio: CambioPosiciones) => {
-      const porId = new Map(cambio.cambios.map((c) => [c.id, c.posicion]));
-      setActividades((prev) =>
-        prev.map((a) =>
-          porId.has(a.id)
-            ? { ...a, posicionNodo: conPosicion(a, cambio.orientacion, porId.get(a.id)!) }
-            : a,
-        ),
-      );
-      notificarGuardado('guardando');
-      return api
-        .patch('/actividades/posiciones', cambio)
-        .then(() => {
-          if (proyectoId) invalidarCacheDatos(`nodos:${proyectoId}`);
-          notificarGuardado('guardado');
-        })
-        .catch((err) => {
-          notificarGuardado('error', () => {
-            aplicarCambios(cambio).catch(() => undefined);
-          });
-          setAviso(err instanceof ErrorApi ? err.message : 'No se pudo guardar la posición.');
-          cargar().catch(() => undefined);
-          throw err;
-        });
-    },
-    [cargar, notificarGuardado],
-  );
-
   /** Mueve nodos dejando anotado como deshacer y rehacer. */
   const mover = useCallback(
-    (cambios: CambioPosiciones['cambios']) => {
+    (cambios: CambioPosiciones['cambios']): Promise<boolean> => {
       const porId = new Map(actividades.map((a) => [a.id, a]));
       const antes: CambioPosiciones = {
         orientacion,
         cambios: cambios.map((c) => ({
           id: c.id,
-          posicion: posicionGuardada(porId.get(c.id)!, orientacion),
+          posicion: porId.has(c.id) ? posicionGuardada(porId.get(c.id)!, orientacion) : null,
         })),
       };
       const despues: CambioPosiciones = { orientacion, cambios };
       const entradaHist: EntradaHistorial = { tipo: 'posiciones', antes, despues };
-      setHistorial((h) => [...h.slice(-49), entradaHist]);
-      setFuturo([]);
-      return aplicarCambios(despues).catch(() =>
-        setHistorial((h) => h.filter((x) => x !== entradaHist)),
-      );
+      registrarHistorial(entradaHist);
+      return aplicarCambios(despues)
+        .then(() => true)
+        .catch(() => {
+          revertirRegistro(entradaHist);
+          return false;
+        });
     },
-    [actividades, orientacion, aplicarCambios],
+    [actividades, orientacion, aplicarCambios, registrarHistorial, revertirRegistro],
   );
-
-  const ejecutarEntrada = useCallback(
-    (entradaHist: EntradaHistorial, direccion: 'deshacer' | 'rehacer') => {
-      if (entradaHist.tipo === 'posiciones') {
-        const cambio = direccion === 'deshacer' ? entradaHist.antes : entradaHist.despues;
-        return aplicarCambios(cambio);
-      }
-      const lados = direccion === 'deshacer' ? entradaHist.antes : entradaHist.despues;
-      return persistirLados(entradaHist.destinoId, entradaHist.orientacion, lados);
-    },
-    [aplicarCambios, persistirLados],
-  );
-
-  const deshacer = useCallback(() => {
-    const ultimo = historial[historial.length - 1];
-    if (!ultimo) return;
-    setHistorial((h) => h.slice(0, -1));
-    setFuturo((f) => [...f.slice(-49), ultimo]);
-    ejecutarEntrada(ultimo, 'deshacer').catch(() => undefined);
-  }, [historial, ejecutarEntrada]);
-
-  const rehacer = useCallback(() => {
-    const siguiente = futuro[futuro.length - 1];
-    if (!siguiente) return;
-    setFuturo((f) => f.slice(0, -1));
-    setHistorial((h) => [...h.slice(-49), siguiente]);
-    ejecutarEntrada(siguiente, 'rehacer').catch(() => undefined);
-  }, [futuro, ejecutarEntrada]);
-
-  const deshacerRef = useRef(deshacer);
-  deshacerRef.current = deshacer;
 
   /** Devuelve todos los nodos de esta orientacion al acomodo automatico. */
   const hayMovidos = actividades.some((a) => posicionGuardada(a, orientacion));
-  function restablecer() {
+  const restablecer = useCallback(() => {
     const movidos = actividades.filter((a) => posicionGuardada(a, orientacion));
     if (!movidos.length) return;
-    mover(movidos.map((a) => ({ id: a.id, posicion: null }))).then(() => {
+    mover(movidos.map((a) => ({ id: a.id, posicion: null }))).then((ok) => {
+      if (!ok) return;
       toast({
         tipo: 'info',
         titulo: 'Posiciones restablecidas',
@@ -998,7 +970,7 @@ function Nodos() {
         },
       });
     });
-  }
+  }, [actividades, orientacion, mover, toast, deshacerRef]);
 
   const confirmarEliminarSeleccionado = useCallback(async () => {
     if (!nodoPorEliminar || !puedeEliminarNodo) return;
@@ -1006,6 +978,9 @@ function Nodos() {
     try {
       await api.delete(`/actividades/${nodoPorEliminar.id}`);
       const eliminado = nodoPorEliminar;
+      const borrados = obtenerDescendientes(eliminado.id, actividades);
+      borrados.add(eliminado.id);
+      podarNodos(borrados);
       setNodoPorEliminar(null);
       setNodoSeleccionadoId(null);
       toast({
@@ -1013,63 +988,25 @@ function Nodos() {
         titulo: 'Nodo eliminado',
         descripcion: `Se eliminó «${eliminado.titulo}» y sus subtareas.`,
       });
-      await cargar();
+      await cargar({ conMiembros: false });
     } catch (err) {
       setAviso(err instanceof ErrorApi ? err.message : 'No se pudo eliminar el nodo.');
       setNodoPorEliminar(null);
     } finally {
       setEliminandoNodo(false);
     }
-  }, [nodoPorEliminar, puedeEliminarNodo, toast, cargar]);
+  }, [nodoPorEliminar, puedeEliminarNodo, actividades, podarNodos, toast, cargar]);
 
-  // Atajos de teclado del mapa:
-  // Ctrl+Z / Ctrl+Y (o Ctrl+Shift+Z) en edicion; E (editar), F (encuadrar),
-  // Supr/Delete (eliminar nodo seleccionado en edicion).
-  useEffect(() => {
-    function alTeclear(e: KeyboardEvent) {
-      const objetivo = e.target as HTMLElement | null;
-      if (objetivo?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (tareaSeleccionada || verDerivaciones || nodoPorEliminar) return;
+  const alternarEdicion = useCallback(() => {
+    setEditando((v) => !v);
+    setArrastre(null);
+  }, []);
 
-      const mod = e.ctrlKey || e.metaKey;
-      const keyLower = e.key.toLowerCase();
+  const encuadrarMapa = useCallback(() => {
+    instanciaMapa.current?.fitView({ ...ENCUADRE, duration: 250 });
+  }, []);
 
-      if (editando && mod && keyLower === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        deshacer();
-        return;
-      }
-      if (editando && ((mod && keyLower === 'y') || (mod && e.shiftKey && keyLower === 'z'))) {
-        e.preventDefault();
-        rehacer();
-        return;
-      }
-      if (mod || e.altKey) return;
-
-      if (keyLower === 'e' && puedeEditarMapa) {
-        e.preventDefault();
-        setEditando((v) => !v);
-        setArrastre(null);
-      } else if (keyLower === 'f') {
-        e.preventDefault();
-        instanciaMapa.current?.fitView({ ...ENCUADRE, duration: 250 });
-      } else if (
-        editando &&
-        puedeEliminarNodo &&
-        nodoSeleccionadoId &&
-        nodoSeleccionadoId !== RAIZ &&
-        (e.key === 'Delete' || e.key === 'Backspace')
-      ) {
-        const encontrado = actividades.find((a) => a.id === nodoSeleccionadoId);
-        if (encontrado) {
-          e.preventDefault();
-          setNodoPorEliminar(encontrado);
-        }
-      }
-    }
-    window.addEventListener('keydown', alTeclear);
-    return () => window.removeEventListener('keydown', alTeclear);
-  }, [
+  useAtajosMapa({
     editando,
     deshacer,
     rehacer,
@@ -1077,16 +1014,32 @@ function Nodos() {
     puedeEliminarNodo,
     nodoSeleccionadoId,
     actividades,
-    tareaSeleccionada,
-    verDerivaciones,
-    nodoPorEliminar,
-  ]);
+    bloqueadoPorModal: Boolean(tareaSeleccionada || verDerivaciones || nodoPorEliminar),
+    raizEnfocada,
+    alAlternarEdicion: alternarEdicion,
+    alEncuadrar: encuadrarMapa,
+    alPedirEliminar: setNodoPorEliminar,
+  });
 
-  // El historial es de este proyecto: no se arrastra a otro.
+  // Al cambiar de proyecto se reinicia el estado propio del mapa anterior.
   useEffect(() => {
-    setHistorial([]);
-    setFuturo([]);
-  }, [proyectoId]);
+    limpiarHistorial();
+    setEditando(false);
+    setNodoSeleccionadoId(null);
+    setAristaSeleccionada(null);
+    setArrastre(null);
+    setExpandido(new Set());
+    setExpandidoRaiz(true);
+    setMedidas({});
+    setCargas(0);
+    setEncuadreVersion(0);
+    setEstadoGuardado('inactivo');
+    setEntrada(null);
+    miembrosRef.current = [];
+    proyectoAnimado.current = null;
+    tareaEnfocada.current = null;
+    primerEncuadreProyectoRef.current = null;
+  }, [proyectoId, limpiarHistorial]);
 
   /*
    * Medidas de cada burbuja segun React Flow. Como los nodos se rearman en cada
@@ -1094,20 +1047,48 @@ function Nodos() {
    * medirlos, y el encuadre puede dejar fuera a los que aun no se midieron.
    */
   const [medidas, setMedidas] = useState<Record<string, { width: number; height: number }>>({});
-  const alCambiarNodos: OnNodesChange = useCallback((cambios) => {
-    setMedidas((prev) => {
-      let siguiente = prev;
+  const alCambiarNodos: OnNodesChange = useCallback(
+    (cambios) => {
+      setMedidas((prev) => {
+        let siguiente = prev;
+        for (const c of cambios) {
+          if (c.type !== 'dimensions' || !c.dimensions) continue;
+          const actual = prev[c.id];
+          if (actual?.width === c.dimensions.width && actual?.height === c.dimensions.height) continue;
+          if (siguiente === prev) siguiente = { ...prev };
+          siguiente[c.id] = c.dimensions;
+        }
+        return siguiente;
+      });
+      if (!editando) return;
+      const movimientos: CambioPosiciones['cambios'] = [];
       for (const c of cambios) {
-        if (c.type !== 'dimensions' || !c.dimensions) continue;
-        const actual = prev[c.id];
-        if (actual?.width === c.dimensions.width && actual?.height === c.dimensions.height) continue;
-        if (siguiente === prev) siguiente = { ...prev };
-        siguiente[c.id] = c.dimensions;
+        if (c.type !== 'position' || c.id === RAIZ) continue;
+        if (c.dragging) {
+          nodosArrastrePunteroRef.current.add(c.id);
+          continue;
+        }
+        // Los arrastres con puntero se guardan en `alSoltar` (`onNodeDragStop`),
+        // no aqui, evitando duplicar peticiones y entradas de Deshacer.
+        if (nodosArrastrePunteroRef.current.has(c.id)) {
+          nodosArrastrePunteroRef.current.delete(c.id);
+          continue;
+        }
+        if (!c.position) continue;
+        const a = actividades.find((x) => x.id === c.id);
+        const origen = finales.get(c.id);
+        if (!a || !origen) continue;
+        if (Math.abs(c.position.x - origen.x) < 1 && Math.abs(c.position.y - origen.y) < 1) continue;
+        movimientos.push({
+          id: a.id,
+          posicion: desplazamientoRespectoDelPadre(a, c.position, finales, arbol.posicionRaiz),
+        });
       }
-      return siguiente;
-    });
-  }, []);
-  const nodosFlow = useMemo(
+      if (movimientos.length > 0) void mover(movimientos);
+    },
+    [editando, actividades, finales, arbol.posicionRaiz, mover],
+  );
+  const nodosFlow = useMemo<Node[]>(
     () =>
       nodosVisibles.map((n) => {
         const conLados = {
@@ -1120,13 +1101,25 @@ function Nodos() {
   );
 
   const alArrastrar: OnNodeDrag = useCallback((_evento, nodo) => {
-    setArrastre({ id: nodo.id, x: nodo.position.x, y: nodo.position.y });
+    nodosArrastrePunteroRef.current.add(nodo.id);
+    arrastrePendienteRef.current = { id: nodo.id, x: nodo.position.x, y: nodo.position.y };
+    if (rafArrastreRef.current !== null) return;
+    rafArrastreRef.current = requestAnimationFrame(() => {
+      rafArrastreRef.current = null;
+      if (arrastrePendienteRef.current) setArrastre(arrastrePendienteRef.current);
+    });
   }, []);
 
   /** Al soltar una burbuja queda exactamente donde se dejo. */
   const alSoltar: OnNodeDrag = useCallback(
     (_evento, nodo) => {
+      if (rafArrastreRef.current !== null) {
+        cancelAnimationFrame(rafArrastreRef.current);
+        rafArrastreRef.current = null;
+      }
+      arrastrePendienteRef.current = null;
       setArrastre(null);
+      queueMicrotask(() => nodosArrastrePunteroRef.current.delete(nodo.id));
       const a = actividades.find((x) => x.id === nodo.id);
       const origen = finales.get(nodo.id);
       if (!a || !origen) return;
@@ -1136,10 +1129,22 @@ function Nodos() {
     [actividades, finales, arbol, mover],
   );
 
-  function alternarEdicion() {
-    setEditando((v) => !v);
-    setArrastre(null);
-  }
+  const alIniciarMapa = useCallback((instancia: ReactFlowInstance) => {
+    instanciaMapa.current = instancia;
+  }, []);
+
+  const alClicEnLienzo = useCallback(() => {
+    setNodoSeleccionadoId(null);
+    setAristaSeleccionada(null);
+  }, []);
+
+  const volverAtras = useCallback(() => {
+    if (window.history.length > 1) router.back();
+    else router.push('/panel');
+  }, [router]);
+
+  const abrirDerivaciones = useCallback(() => setVerDerivaciones(true), []);
+  const reintentarGuardado = useCallback(() => reintentoGuardadoRef.current?.(), []);
 
 
   if (!proyectoId) {
@@ -1235,173 +1240,29 @@ function Nodos() {
       )}
 
       <div className="flex flex-col gap-2.5">
-        {/* Barra de controles FUERA y ARRIBA del mapa: deja el lienzo 100% libre y alinea con el botón flotante */}
-        <div className="relative z-30 flex flex-wrap items-center justify-between gap-2 transition-[padding] duration-200 md:flex-nowrap md:pl-[var(--tf-sangria-izq-barra,0px)]">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <button
-              type="button"
-              // Sin historial (enlace abierto directo) vuelve a la constelacion.
-              onClick={() => (window.history.length > 1 ? router.back() : router.push('/panel'))}
-              aria-label="Volver"
-              title="Volver"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] text-[var(--tf-texto-tenue)] transition hover:border-[var(--tf-borde-fuerte)] hover:bg-[var(--tf-hover)] hover:text-[var(--tf-texto)]"
-            >
-              <ArrowLeft size={16} aria-hidden />
-            </button>
-            <h2
-              className={`${fuenteTitulo.className} min-w-0 truncate text-lg font-bold tracking-[-0.02em] text-[var(--tf-texto)]`}
-              title={nombreProyecto ?? undefined}
-            >
-              {nombreProyecto}
-            </h2>
-            <span
-              className={`hidden shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold 2xl:inline-flex ${
-                esTrabajador
-                  ? 'border-sky-500/30 bg-sky-500/12 text-[var(--tf-acento-azul)]'
-                  : esSupervisor
-                  ? 'border-purple-500/30 bg-purple-500/12 text-[var(--tf-acento-violeta)]'
-                  : 'border-amber-500/30 bg-amber-500/12 text-[var(--tf-acento-ambar)]'
-              }`}
-            >
-              {esTrabajador ? 'Vista Colaborativa' : esSupervisor ? 'Vista Supervisor' : 'Vista Administrador'}
-            </span>
-            {estadoGuardado === 'guardando' && (
-              <span
-                role="status"
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] px-2.5 py-1 text-[11px] font-medium text-[var(--tf-texto-tenue)]"
-              >
-                <Loader2 size={12} className="animate-spin text-[var(--tf-acento-azul)]" aria-hidden />
-                Guardando cambios…
-              </span>
-            )}
-            {estadoGuardado === 'guardado' && (
-              <span
-                role="status"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-[var(--tf-acento-verde)]"
-              >
-                <Check size={12} aria-hidden />
-                Guardado ✓
-              </span>
-            )}
-            {estadoGuardado === 'error' && (
-              <span
-                role="alert"
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-[var(--tf-acento-rojo)]"
-              >
-                <AlertCircle size={12} aria-hidden />
-                Error al guardar
-                {reintentoGuardadoRef.current && (
-                  <button
-                    type="button"
-                    onClick={() => reintentoGuardadoRef.current?.()}
-                    className="ml-1 underline underline-offset-2 hover:opacity-80"
-                  >
-                    Reintentar
-                  </button>
-                )}
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 md:flex-nowrap xl:gap-2">
-            {derivaciones.length > 0 && (
-              <button
-                onClick={() => setVerDerivaciones(true)}
-                aria-label={`Derivaciones (${derivaciones.length})`}
-                title="Traspasos de responsable, con su motivo y su fecha"
-                className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] px-3 text-xs font-medium text-[var(--tf-texto)] transition hover:border-[var(--tf-borde-fuerte)] hover:bg-[var(--tf-hover)]"
-              >
-                <span aria-hidden>⇄</span>
-                <span className="hidden xl:inline">Derivaciones</span>
-                <span className="rounded-full bg-sky-500/20 px-1.5 text-[10px] font-bold text-[var(--tf-acento-azul)]">
-                  {derivaciones.length}
-                </span>
-              </button>
-            )}
-            <SelectorFondo valor={fondo} onCambiar={cambiarFondo} />
-            <button
-              type="button"
-              onClick={() => instanciaMapa.current?.fitView({ ...ENCUADRE, duration: 250 })}
-              title="Encuadrar mapa en pantalla (F)"
-              aria-label="Encuadrar mapa en pantalla"
-              className="flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] text-xs text-[var(--tf-texto-tenue)] transition hover:border-[var(--tf-borde-fuerte)] hover:text-[var(--tf-texto)] 2xl:w-auto 2xl:px-3"
-            >
-              <Maximize2 size={15} aria-hidden />
-              <span className="hidden 2xl:inline">Encuadrar</span>
-            </button>
-            {puedeEditarMapa && (
-              <button
-                aria-pressed={editando}
-                onClick={alternarEdicion}
-                title="Arrastra las tareas y déjalas donde quieras (E)"
-                className={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs transition ${
-                  editando
-                    ? 'border-amber-500/50 bg-amber-500/20 font-semibold text-[var(--tf-acento-ambar)]'
-                    : 'border-[var(--tf-borde)] bg-[var(--tf-superficie)] text-[var(--tf-texto-tenue)] hover:border-[var(--tf-borde-fuerte)] hover:text-[var(--tf-texto)]'
-                }`}
-              >
-                <span aria-hidden>✥</span>
-                {editando ? 'Listo' : 'Editar mapa'}
-              </button>
-            )}
-            {editando && (
-              <>
-                <button
-                  type="button"
-                  onClick={deshacer}
-                  disabled={historial.length === 0}
-                  aria-label="Deshacer"
-                  title="Deshacer el último movimiento o borde (Ctrl+Z)"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] text-xs text-[var(--tf-texto)] transition hover:border-[var(--tf-borde-fuerte)] disabled:cursor-not-allowed disabled:opacity-40 2xl:w-auto 2xl:px-3"
-                >
-                  <Undo2 size={14} aria-hidden />
-                  <span className="hidden 2xl:inline">Deshacer</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={rehacer}
-                  disabled={futuro.length === 0}
-                  aria-label="Rehacer"
-                  title="Rehacer el cambio deshecho (Ctrl+Y / Ctrl+Shift+Z)"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] text-xs text-[var(--tf-texto)] transition hover:border-[var(--tf-borde-fuerte)] disabled:cursor-not-allowed disabled:opacity-40 2xl:w-auto 2xl:px-3"
-                >
-                  <Redo2 size={14} aria-hidden />
-                  <span className="hidden 2xl:inline">Rehacer</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={restablecer}
-                  disabled={!hayMovidos}
-                  title="Devolver todos los nodos al acomodo automático en esta orientación"
-                  className="h-9 shrink-0 whitespace-nowrap rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] px-3 text-xs text-[var(--tf-texto)] transition hover:border-[var(--tf-borde-fuerte)] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  Restablecer
-                </button>
-              </>
-            )}
-            <div className="flex h-9 shrink-0 items-center rounded-full border border-[var(--tf-borde)] bg-[var(--tf-superficie)] p-0.5" role="radiogroup">
-              {ORIENTACIONES.map((o) => (
-                <button
-                  key={o.valor}
-                  role="radio"
-                  aria-checked={orientacion === o.valor}
-                  aria-label={o.texto}
-                  title={o.titulo}
-                  onClick={() => cambiarOrientacion(o.valor)}
-                  className={`flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs transition 2xl:px-3 ${
-                    orientacion === o.valor
-                      ? 'bg-sky-500/20 font-semibold text-[var(--tf-acento-azul)]'
-                      : 'text-[var(--tf-texto-tenue)] hover:text-[var(--tf-texto)]'
-                  }`}
-                >
-                  <span aria-hidden>{o.icono}</span>
-                  <span className="hidden xl:inline">{o.texto}</span>
-                </button>
-              ))}
-            </div>
-            <span aria-hidden className="hidden h-5 w-px bg-[var(--tf-borde)] md:block" />
-            <ControlesUsuarioBarra />
-          </div>
-        </div>
+        <BarraControlesMapa
+          nombreProyecto={nombreProyecto}
+          rolVista={esTrabajador ? 'trabajador' : esSupervisor ? 'supervisor' : 'admin'}
+          estadoGuardado={estadoGuardado}
+          onReintentarGuardado={estadoGuardado === 'error' && reintentoGuardadoRef.current ? reintentarGuardado : null}
+          derivacionesCount={derivaciones.length}
+          fondo={fondo}
+          orientacion={orientacion}
+          editando={editando}
+          puedeEditarMapa={puedeEditarMapa}
+          puedeDeshacer={historial.length > 0}
+          puedeRehacer={futuro.length > 0}
+          hayMovidos={hayMovidos}
+          onVolver={volverAtras}
+          onVerDerivaciones={abrirDerivaciones}
+          onCambiarFondo={cambiarFondo}
+          onEncuadrar={encuadrarMapa}
+          onAlternarEdicion={alternarEdicion}
+          onDeshacer={deshacer}
+          onRehacer={rehacer}
+          onRestablecer={restablecer}
+          onCambiarOrientacion={cambiarOrientacion}
+        />
 
         {editando && nodoSeleccionadoId && (() => {
           const sel = actividades.find((a) => a.id === nodoSeleccionadoId);
@@ -1441,68 +1302,22 @@ function Nodos() {
         {cargas === 0 && !aviso ? (
           <EsqueletoMapa />
         ) : (
-        <section className="overflow-hidden rounded-2xl border border-[var(--tf-borde)] bg-[var(--tf-superficie-solida)] backdrop-blur">
+        <section className="overflow-hidden rounded-2xl border border-[var(--tf-borde)] bg-[var(--tf-superficie-solida)]">
           {lineaSeleccionada && (
-          <div
-            role="group"
-            aria-label="Bordes de la línea seleccionada"
-            className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-[var(--tf-texto)]"
-          >
-            <span className="min-w-0 truncate font-semibold text-[var(--tf-acento-ambar)]">
-              Línea hacia «{actividades.find((a) => a.id === lineaSeleccionada.target)?.titulo}»
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span>Sale por</span>
-              <Selector
-                ariaLabel="Sale por"
-                forma="compacto"
-                minAnchoMenu={145}
-                valor={ladosLineaSeleccionada.salida ?? ''}
-                onChange={(v) =>
-                  guardarLados(lineaSeleccionada.target, {
-                    ...ladosLineaSeleccionada,
-                    salida: (v || undefined) as LadoLinea | undefined,
-                  })
-                }
-                opciones={OPCIONES_LADO.map((o) => ({ valor: o.valor, etiqueta: o.texto }))}
-              />
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span>Llega por</span>
-              <Selector
-                ariaLabel="Llega por"
-                forma="compacto"
-                minAnchoMenu={145}
-                valor={ladosLineaSeleccionada.entrada ?? ''}
-                onChange={(v) =>
-                  guardarLados(lineaSeleccionada.target, {
-                    ...ladosLineaSeleccionada,
-                    entrada: (v || undefined) as LadoLinea | undefined,
-                  })
-                }
-                opciones={OPCIONES_LADO.map((o) => ({ valor: o.valor, etiqueta: o.texto }))}
-              />
-            </span>
-            <button
-              onClick={() => guardarLados(lineaSeleccionada.target, null)}
-              disabled={!ladosLineaSeleccionada.salida && !ladosLineaSeleccionada.entrada}
-              title="Que el mapa vuelva a elegir solo por dónde sale y llega esta línea"
-              className="rounded-lg border border-[var(--tf-borde)] bg-[var(--tf-superficie-solida)] px-2.5 py-1 text-xs text-[var(--tf-texto)] transition hover:border-[var(--tf-borde-fuerte)] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Línea automática
-            </button>
-            <span className="text-[11px] text-[var(--tf-texto-tenue)]">
-              También puedes arrastrar un extremo de la línea a cualquier punto de un borde del nodo: queda justo donde la sueltas.
-            </span>
-          </div>
-        )}
+            <PanelEdicionArista
+              destinoId={lineaSeleccionada.target}
+              tituloDestino={actividades.find((a) => a.id === lineaSeleccionada.target)?.titulo}
+              lados={ladosLineaSeleccionada}
+              onGuardarLados={guardarLados}
+            />
+          )}
         <CajaMapa
           className={`tf-mapa relative ${esClaro ? 'tf-mapa-claro' : ''} ${raizEnfocada ? 'raiz-enfocada' : ''}`}
           style={estiloFondoMapa(fondo)}
         >
           <DecoracionFondo fondo={fondo} />
           <ReactFlow
-            style={{ background: 'transparent' }}
+            style={ESTILO_LIENZO}
             nodes={nodosFlow}
             edges={aristasVisibles}
             onNodesChange={alCambiarNodos}
@@ -1513,58 +1328,28 @@ function Nodos() {
             // las dos (de ella solo se usa el borde).
             connectionMode={ConnectionMode.Loose}
             onReconnect={alReconectar}
-            onInit={(instancia) => {
-              instanciaMapa.current = instancia as unknown as ReactFlowInstance;
-            }}
-            onReconnectStart={(evento, arista) => {
-              reconectando.current = arista;
-              const e = evento as unknown as MouseEvent;
-              ultimoPuntero.current = { x: e.clientX, y: e.clientY };
-              const anotarPuntero = (m: PointerEvent | MouseEvent) => {
-                ultimoPuntero.current = { x: m.clientX, y: m.clientY };
-              };
-              window.addEventListener('pointermove', anotarPuntero);
-              window.addEventListener('mousemove', anotarPuntero);
-              const soltar = () => {
-                window.removeEventListener('pointermove', anotarPuntero);
-                window.removeEventListener('mousemove', anotarPuntero);
-              };
-              window.addEventListener('pointerup', soltar, { once: true });
-              window.addEventListener('mouseup', soltar, { once: true });
-              setRecibiendoExtremo(true);
-            }}
-            onReconnectEnd={() => {
-              reconectando.current = null;
-              setRecibiendoExtremo(false);
-            }}
+            onInit={alIniciarMapa}
+            onReconnectStart={alIniciarReconexion}
+            onReconnectEnd={alTerminarReconexion}
             // Mientras se arrastra el extremo de una linea, solo valen sus mismos nodos,
             // rechazando autoconexiones y dependencias circulares.
-            isValidConnection={(c) => {
-              const r = reconectando.current;
-              if (r) return c.source === r.source && c.target === r.target;
-              if (!c.source || !c.target || c.source === c.target) return false;
-              if (c.source === RAIZ) return true;
-              return validarCambioPadre(c.target, c.source, actividades).valido;
-            }}
+            isValidConnection={esConexionValida}
             nodeTypes={TIPOS_NODO}
             edgeTypes={TIPOS_ARISTA}
             onNodeClick={alHacerClicEnNodo}
             onNodeDoubleClick={alHacerDobleClicEnNodo}
-            onPaneClick={() => {
-              setNodoSeleccionadoId(null);
-              setAristaSeleccionada(null);
-            }}
+            onPaneClick={alClicEnLienzo}
             nodesDraggable={editando}
             onNodeDrag={alArrastrar}
             onNodeDragStop={alSoltar}
             fitView
             fitViewOptions={ENCUADRE}
-            proOptions={{ hideAttribution: true }}
+            proOptions={PRO_OPTIONS}
             ariaLabelConfig={TEXTOS_ACCESIBLES}
             colorMode={esClaro ? 'light' : 'dark'}
           >
             <AjustarVista
-              clave={`${proyectoId}-${orientacion}-${cargas}-${expandidoRaiz}-${[...expandido].sort().join(',')}`}
+              clave={`${proyectoId}-${orientacion}-${encuadreVersion}-${expandidoRaiz}-${[...expandido].sort().join(',')}`}
             />
             <PuntosFondo fondo={fondo} />
             <Controls showInteractive={false} />
@@ -1583,7 +1368,14 @@ function Nodos() {
           contextoEquipo={contextoEquipo}
           onEstadoGuardado={notificarGuardado}
           onCerrar={() => setTareaSeleccionada(null)}
-          onCambio={cargar}
+          onCambio={() => cargar({ conMiembros: false })}
+          onReparentado={(nuevoPadreId) => {
+            if (nuevoPadreId) {
+              setExpandido((prev) => new Set(prev).add(nuevoPadreId));
+            } else {
+              setExpandidoRaiz(true);
+            }
+          }}
         />
       )}
 

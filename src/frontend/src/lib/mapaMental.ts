@@ -181,20 +181,71 @@ export function aplicarPosicionesGuardadas(
   const finales = new Map<string, NodoMapa>();
   const porProfundidad = [...arbol.posiciones.values()].sort((a, b) => a.profundidad - b.profundidad);
 
+  // Agrupa por profundidad y padre para colocar primero los nodos movidos a
+  // mano y luego ubicar los nuevos/automaticos sin que se monten encima.
+  const nivelPorPadre = new Map<number, Map<string, NodoMapa[]>>();
   for (const auto of porProfundidad) {
     const a = porId.get(auto.id)!;
-    const padreId = a.actividadPadreId;
-    const padreAuto = (padreId && arbol.posiciones.get(padreId)) || arbol.posicionRaiz;
-    const padreFinal = (padreId && finales.get(padreId)) || arbol.posicionRaiz;
-    const desplazamiento = posicionGuardada(a, orientacion) ?? {
-      x: auto.x - padreAuto.x,
-      y: auto.y - padreAuto.y,
-    };
-    finales.set(auto.id, {
-      ...auto,
-      x: padreFinal.x + desplazamiento.x,
-      y: padreFinal.y + desplazamiento.y,
-    });
+    const padreKey = a.actividadPadreId ?? '__RAIZ__';
+    let porPadre = nivelPorPadre.get(auto.profundidad);
+    if (!porPadre) {
+      porPadre = new Map();
+      nivelPorPadre.set(auto.profundidad, porPadre);
+    }
+    const lista = porPadre.get(padreKey) ?? [];
+    lista.push(auto);
+    porPadre.set(padreKey, lista);
+  }
+
+  const pasoHermano = ESPACIO[orientacion].hermano;
+  const profundidadOrdenada = [...nivelPorPadre.keys()].sort((a, b) => a - b);
+
+  for (const prof of profundidadOrdenada) {
+    const porPadre = nivelPorPadre.get(prof)!;
+    for (const hermanos of porPadre.values()) {
+      const ocupados: Punto[] = [];
+      const sinGuardar: NodoMapa[] = [];
+
+      for (const auto of hermanos) {
+        const a = porId.get(auto.id)!;
+        const padreId = a.actividadPadreId;
+        const padreFinal = (padreId && finales.get(padreId)) || arbol.posicionRaiz;
+        const guardada = posicionGuardada(a, orientacion);
+        if (guardada) {
+          const x = padreFinal.x + guardada.x;
+          const y = padreFinal.y + guardada.y;
+          finales.set(auto.id, { ...auto, x, y });
+          ocupados.push({ x, y });
+        } else {
+          sinGuardar.push(auto);
+        }
+      }
+
+      const hayMezcla = ocupados.length > 0 && sinGuardar.length > 0;
+      for (const auto of sinGuardar) {
+        const a = porId.get(auto.id)!;
+        const padreId = a.actividadPadreId;
+        const padreAuto = (padreId && arbol.posiciones.get(padreId)) || arbol.posicionRaiz;
+        const padreFinal = (padreId && finales.get(padreId)) || arbol.posicionRaiz;
+        let x = padreFinal.x + (auto.x - padreAuto.x);
+        let y = padreFinal.y + (auto.y - padreAuto.y);
+
+        if (hayMezcla) {
+          let intentos = 0;
+          while (
+            intentos < 50 &&
+            ocupados.some((o) => Math.abs(x - o.x) < ANCHO_NODO + 12 && Math.abs(y - o.y) < ALTO_NODO + 12)
+          ) {
+            if (orientacion === 'horizontal') y += pasoHermano;
+            else x += pasoHermano;
+            intentos += 1;
+          }
+        }
+
+        finales.set(auto.id, { ...auto, x, y });
+        ocupados.push({ x, y });
+      }
+    }
   }
   return finales;
 }

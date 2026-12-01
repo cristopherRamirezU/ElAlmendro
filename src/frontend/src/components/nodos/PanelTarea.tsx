@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitBranch, Lock, Trash2, Unlock } from 'lucide-react';
 import { Actividad, api, Evidencia, ErrorApi, Sesion } from '@/lib/api';
 import { duracion } from '@/lib/formato';
@@ -34,6 +34,7 @@ export default function PanelTarea({
   onEstadoGuardado,
   onCerrar,
   onCambio,
+  onReparentado,
 }: {
   actividadId: string;
   actividadesProyecto?: NodoActividad[];
@@ -42,6 +43,8 @@ export default function PanelTarea({
   onCerrar: () => void;
   /** Avisa al mapa que recargue: el estado de la tarea cambio (color del nodo). */
   onCambio?: () => void;
+  /** Avisa al mapa que la tarea cambio de padre (para expandir la nueva rama). */
+  onReparentado?: (nuevoPadreId: string | null) => void;
 }) {
   const { toast } = useToast();
   const [actividad, setActividad] = useState<Actividad | null>(null);
@@ -61,6 +64,13 @@ export default function PanelTarea({
   const tienePermisoEliminar = useTienePermiso(PERMISOS.ACTIVIDADES_ELIMINAR);
   const puedeEliminarNodo = tienePermisoEliminar || usuarioActual?.rol === 'SUPER_ADMIN';
   const { abrirBolsa, version } = useTesoro();
+  const activoRef = useRef(true);
+  useEffect(() => {
+    activoRef.current = true;
+    return () => {
+      activoRef.current = false;
+    };
+  }, []);
 
   async function confirmarEliminacionNodo() {
     if (!puedeEliminarNodo || !actividad) return;
@@ -83,31 +93,37 @@ export default function PanelTarea({
     }
   }
 
-  async function cargar() {
-    const [a, s, ev] = await Promise.all([
+  const cargar = useCallback(async () => {
+    const [a, s] = await Promise.all([
       api.get<Actividad>(`/actividades/${actividadId}`),
       api.get<Sesion | null>('/sesiones/activa'),
-      api.get<Evidencia[]>(`/evidencias?actividadId=${actividadId}`),
     ]);
+    const ev =
+      a.evidencias !== undefined
+        ? a.evidencias
+        : await api.get<Evidencia[]>(`/evidencias?actividadId=${actividadId}`);
+    if (!activoRef.current) return;
     setActividad(a);
     setSesion(s);
     setEvidencias(ev);
     setSegundos(s?.actividad.id === actividadId ? s.segundosAcumulados : 0);
-  }
+  }, [actividadId]);
 
   useEffect(() => {
     setCerrando(false);
     setNota('');
     setAviso(null);
-    cargar().catch(() => setAviso('No se pudo cargar la tarea.'));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actividadId]);
+    cargar().catch(() => {
+      if (activoRef.current) setAviso('No se pudo cargar la tarea.');
+    });
+  }, [cargar]);
 
+  const versionInicial = useRef(version);
   useEffect(() => {
-    if (version === 0) return;
+    if (version === versionInicial.current) return;
+    versionInicial.current = version;
     cargar().catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version]);
+  }, [version, cargar]);
 
   useEffect(() => {
     if (sesion?.actividad.id !== actividadId || sesion.estado !== 'ACTIVA') return;
@@ -115,14 +131,16 @@ export default function PanelTarea({
     return () => clearInterval(id);
   }, [sesion, actividadId]);
 
-  async function accion(fn: () => Promise<unknown>) {
+  async function accion(fn: () => Promise<unknown>): Promise<boolean> {
     setAviso(null);
     try {
       await fn();
       await cargar();
       onCambio?.();
+      return true;
     } catch (err) {
-      setAviso(err instanceof ErrorApi ? err.message : 'Ocurrio un error.');
+      if (activoRef.current) setAviso(err instanceof ErrorApi ? err.message : 'Ocurrio un error.');
+      return false;
     }
   }
 
@@ -152,6 +170,7 @@ export default function PanelTarea({
     onEstadoGuardado?.('guardando');
     try {
       await api.patch(`/actividades/${actividadId}`, { actividadPadreId: destino });
+      onReparentado?.(destino);
       await cargar();
       onCambio?.();
       onEstadoGuardado?.('guardado');
@@ -166,19 +185,24 @@ export default function PanelTarea({
           etiqueta: 'Deshacer',
           alHacer: async () => {
             onEstadoGuardado?.('guardando');
-            await api.patch(`/actividades/${actividadId}`, { actividadPadreId: anterior });
-            await cargar();
-            onCambio?.();
-            onEstadoGuardado?.('guardado');
+            try {
+              await api.patch(`/actividades/${actividadId}`, { actividadPadreId: anterior });
+              onReparentado?.(anterior);
+              if (activoRef.current) await cargar();
+              onCambio?.();
+              onEstadoGuardado?.('guardado');
+            } catch {
+              onEstadoGuardado?.('error');
+            }
           },
         },
       });
     } catch (err) {
       const msg = err instanceof ErrorApi ? err.message : 'No se pudo cambiar la tarea padre.';
-      setAviso(msg);
+      if (activoRef.current) setAviso(msg);
       onEstadoGuardado?.('error', () => cambiarPadre(nuevoPadreId));
     } finally {
-      setCambiandoPadre(false);
+      if (activoRef.current) setCambiandoPadre(false);
     }
   }
 
@@ -187,36 +211,40 @@ export default function PanelTarea({
     const nuevoValor = !actividad.bloquearOrdenHijas;
     const valorAnterior = Boolean(actividad.bloquearOrdenHijas);
     onEstadoGuardado?.('guardando');
-    try {
-      await accion(() =>
-        api.patch(`/actividades/${actividadId}/bloqueo-hijas`, {
-          bloquearOrdenHijas: nuevoValor,
-        }),
-      );
-      onEstadoGuardado?.('guardado');
-      toast({
-        tipo: 'info',
-        titulo: nuevoValor ? 'Candado secuencial activado' : 'Orden libre activado',
-        descripcion: nuevoValor
-          ? 'Las tareas hijas ahora deben completarse en orden.'
-          : 'Las tareas hijas pueden trabajarse en paralelo.',
-        duracionMs: 6500,
-        accion: {
-          etiqueta: 'Deshacer',
-          alHacer: async () => {
-            onEstadoGuardado?.('guardando');
+    const ok = await accion(() =>
+      api.patch(`/actividades/${actividadId}/bloqueo-hijas`, {
+        bloquearOrdenHijas: nuevoValor,
+      }),
+    );
+    if (!ok) {
+      onEstadoGuardado?.('error', alternarCandado);
+      return;
+    }
+    onEstadoGuardado?.('guardado');
+    toast({
+      tipo: 'info',
+      titulo: nuevoValor ? 'Candado secuencial activado' : 'Orden libre activado',
+      descripcion: nuevoValor
+        ? 'Las tareas hijas ahora deben completarse en orden.'
+        : 'Las tareas hijas pueden trabajarse en paralelo.',
+      duracionMs: 6500,
+      accion: {
+        etiqueta: 'Deshacer',
+        alHacer: async () => {
+          onEstadoGuardado?.('guardando');
+          try {
             await api.patch(`/actividades/${actividadId}/bloqueo-hijas`, {
               bloquearOrdenHijas: valorAnterior,
             });
-            await cargar();
+            if (activoRef.current) await cargar();
             onCambio?.();
             onEstadoGuardado?.('guardado');
-          },
+          } catch {
+            onEstadoGuardado?.('error');
+          }
         },
-      });
-    } catch {
-      onEstadoGuardado?.('error', alternarCandado);
-    }
+      },
+    });
   }
 
   /** Pasa la tarea a su ventana aparte y cierra este popup: queda una sola vista. */
