@@ -25,6 +25,7 @@ import { useColorPrimario } from '@/lib/color';
 
 type VistaPanel = 'constelacion' | 'resumen';
 const CLAVE_VISTA_PANEL = 'tf_panel_vista';
+let nodosPrecalentadoDev = false;
 
 function formatearHoras(segundos: number): string {
   if (!segundos || segundos <= 0) return '0h 0m';
@@ -53,6 +54,22 @@ export default function Panel() {
     } catch {
       /* almacenamiento bloqueado */
     }
+  }, []);
+
+  // Solo en desarrollo: compila `/nodos` en segundo plano al estar ocioso en `/panel`
+  // para que entrar al mapa no espere a Turbopack (en produccion ya viene compilado).
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'development' || nodosPrecalentadoDev) return;
+    nodosPrecalentadoDev = true;
+    const precalentar = () => {
+      void fetch('/nodos', { headers: { RSC: '1' }, credentials: 'include' }).catch(() => undefined);
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(precalentar, { timeout: 3000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = globalThis.setTimeout(precalentar, 1200);
+    return () => globalThis.clearTimeout(id);
   }, []);
 
   function cambiarVistaPanel(v: VistaPanel) {
