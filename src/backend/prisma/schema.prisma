@@ -298,6 +298,7 @@ model Actividad {
   @@index([responsableId, estado])
   @@index([responsableId, eliminadoEn])
   @@index([actividadPadreId])
+  @@index([actividadPadreId, eliminadoEn, orden])
   @@map("actividades")
 }
 
@@ -331,6 +332,9 @@ model Derivacion {
   ocurridoEn    DateTime   @default(now()) @db.Timestamptz(3)
 
   @@index([actividadId, ocurridoEn])
+  @@index([ocurridoEn])
+  @@index([deUsuarioId])
+  @@index([aUsuarioId])
   @@map("derivaciones")
 }
 
@@ -380,7 +384,10 @@ model SesionTrabajo {
 
   @@index([usuarioId, inicioEn])
   @@index([usuarioId, estado])
+  @@index([estado, inicioEn])
   @@index([actividadId])
+  @@index([actividadId, estado])
+  @@index([actividadId, inicioEn])
   @@index([jornadaId])
   @@map("sesiones_trabajo")
 }
@@ -397,6 +404,7 @@ model TramoSesion {
 
   @@index([sesionId])
   @@index([usuarioId, inicioEn])
+  @@index([inicioEn])
   @@map("tramos_sesion")
 }
 
@@ -417,6 +425,7 @@ model AudioComentario {
   creadoEn    DateTime  @default(now()) @db.Timestamptz(3)
 
   @@index([actividadId, creadoEn])
+  @@index([autorId])
   @@map("audios_comentario")
 }
 
@@ -442,6 +451,8 @@ model Evidencia {
   eliminadaPor   Usuario?      @relation("EvidenciaEliminadaPor", fields: [eliminadaPorId], references: [id], onDelete: SetNull)
 
   @@index([actividadId])
+  @@index([actividadId, eliminadaEn, subidaEn])
+  @@index([subidaPorId])
   @@index([sesionId])
   @@map("evidencias")
 }
@@ -456,6 +467,7 @@ model Comentario {
   creadoEn    DateTime  @default(now()) @db.Timestamptz(3)
 
   @@index([actividadId, creadoEn])
+  @@index([autorId])
   @@map("comentarios")
 }
 
@@ -478,6 +490,9 @@ model RegistroAuditoria {
 
   @@index([tipoEntidad, entidadId, ocurridoEn])
   @@index([organizacionId, ocurridoEn])
+  @@index([organizacionId, tipoEntidad, ocurridoEn])
+  @@index([ocurridoEn])
+  @@index([actorId])
   @@map("registros_auditoria")
 }
 
@@ -502,9 +517,11 @@ model MensajeChat {
   organizacion   Organizacion  @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
 
   @@index([emisorId, receptorId, creadoEn])
+  @@index([receptorId, emisorId, creadoEn])
   @@index([receptorId, leidoEn])
   @@index([creadoEn])
   @@index([organizacionId, creadoEn])
+  @@index([organizacionId, receptorId, creadoEn])
   @@map("mensajes_chat")
 }
 
@@ -523,6 +540,7 @@ model Notificacion {
   creadoEn       DateTime      @default(now()) @db.Timestamptz(3)
 
   @@index([usuarioId, leidaEn, creadoEn])
+  @@index([usuarioId, creadoEn])
   @@index([organizacionId, creadoEn])
   @@map("notificaciones")
 }

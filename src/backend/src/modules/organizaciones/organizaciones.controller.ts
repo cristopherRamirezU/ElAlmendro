@@ -58,9 +58,16 @@ export class OrganizacionesController {
   async listar(
     @Query('buscar') buscar?: string,
     @Query('activo') activo?: string,
+    @Query('pagina') pagina?: string,
+    @Query('limite') limite?: string,
   ) {
     const activoBool = activo !== undefined ? activo === 'true' : undefined;
-    return this.organizacionesService.listar(buscar, activoBool);
+    const paginaNum = pagina !== undefined ? Number(pagina) : undefined;
+    const limiteNum = limite !== undefined ? Number(limite) : undefined;
+    return this.organizacionesService.listar(buscar, activoBool, {
+      pagina: paginaNum !== undefined && Number.isFinite(paginaNum) ? paginaNum : undefined,
+      limite: limiteNum !== undefined && Number.isFinite(limiteNum) ? limiteNum : undefined,
+    });
   }
 
   @Get(':id')

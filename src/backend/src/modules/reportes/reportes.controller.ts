@@ -103,6 +103,10 @@ export class ReportesController {
     if (hasta < desde) {
       throw new BadRequestException('La fecha "hasta" no puede ser anterior a "desde".');
     }
+    const dias = (hasta.getTime() - desde.getTime()) / (24 * 60 * 60 * 1000);
+    if (dias > 366) {
+      throw new BadRequestException('El rango maximo de consulta o exportacion es de 366 dias.');
+    }
     return { desde, hasta };
   }
 
@@ -169,8 +173,7 @@ export class ReportesController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
     this.limites?.consumir(`exportar:${u.id}`, REGLAS.exportacionReportes);
-    const desde = new Date(q.desde);
-    const hasta = new Date(q.hasta);
+    const { desde, hasta } = this.validarPeriodo(q.desde, q.hasta);
 
     const orgId = this.resolverOrgId(u, q.organizacionId);
 
@@ -214,8 +217,7 @@ export class ReportesController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
     this.limites?.consumir(`exportar:${u.id}`, REGLAS.exportacionReportes);
-    const desde = new Date(q.desde);
-    const hasta = new Date(q.hasta);
+    const { desde, hasta } = this.validarPeriodo(q.desde, q.hasta);
 
     const filas = await this.reportes.calendario(
       desde,

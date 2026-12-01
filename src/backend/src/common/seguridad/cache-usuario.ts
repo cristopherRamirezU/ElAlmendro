@@ -7,7 +7,7 @@ interface EntradaUsuarioCache {
 }
 
 const MAX_ENTRADAS = 2000;
-export const TTL_CACHE_USUARIO_MS = 10_000;
+export const TTL_CACHE_USUARIO_MS = 45_000;
 
 const cacheUsuarios = new Map<string, EntradaUsuarioCache>();
 

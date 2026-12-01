@@ -104,6 +104,11 @@ export class LimiteIntentosService {
       const ultimo = r.eventos[r.eventos.length - 1] ?? 0;
       if (r.bloqueadoHasta <= ahora && ahora - ultimo > ventanaMaxima) this.registros.delete(clave);
     }
+    while (this.registros.size > LIMITE_REGISTROS) {
+      const masAntigua = this.registros.keys().next().value;
+      if (masAntigua === undefined) break;
+      this.registros.delete(masAntigua);
+    }
   }
 }
 

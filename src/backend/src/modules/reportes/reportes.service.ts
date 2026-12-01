@@ -152,10 +152,23 @@ export class ReportesService {
     const actividades = await this.prisma.actividad.findMany({
       where: {
         eliminadoEn: null,
+        creadoEn: { lte: hasta },
         proyecto: {
           eliminadoEn: null,
           ...(organizacionId ? { organizacionId } : {}),
         },
+        OR: [
+          { completadaEn: null },
+          { completadaEn: { gte: desde } },
+          {
+            sesiones: {
+              some: {
+                inicioEn: { lt: hasta },
+                OR: [{ terminoEn: null }, { terminoEn: { gte: desde } }],
+              },
+            },
+          },
+        ],
       },
       orderBy: [{ proyecto: { nombre: 'asc' } }, { creadoEn: 'asc' }],
       select: {

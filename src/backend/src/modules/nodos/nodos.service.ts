@@ -28,7 +28,9 @@ export class NodosService {
         select: {
           id: true,
           propietarioId: true,
-          miembros: { select: { usuarioId: true } },
+          ...(esTrabajador
+            ? { miembros: { where: { usuarioId: u.id }, select: { usuarioId: true } } }
+            : {}),
         },
       });
 
@@ -39,7 +41,7 @@ export class NodosService {
       if (esTrabajador) {
         const esPropietarioOMiembro =
           proyecto.propietarioId === u.id ||
-          proyecto.miembros.some((m) => m.usuarioId === u.id);
+          (proyecto.miembros?.some((m) => m.usuarioId === u.id) ?? false);
 
         if (!esPropietarioOMiembro) {
           const tieneTarea = await this.prisma.actividad.findFirst({
@@ -92,9 +94,6 @@ export class NodosService {
           creadoEn: true,
           fechaLimite: true,
           completadaEn: true,
-          // Monedas de cada bolsa: con ellas la vista dibuja cuanto lleva
-          // llena la tarea sin pedir el detalle de una en una.
-          subtareas: { select: { completada: true } },
         },
       }),
       this.prisma.derivacion.findMany({
@@ -132,16 +131,31 @@ export class NodosService {
       }),
     ]);
 
-    // Cuando se empezo a trabajar de verdad cada bolsa: la primera vez que se
-    // encendio su cronometro. En el Gantt separa la espera del trabajo.
-    const primerasSesiones = actividades.length
-      ? await this.prisma.sesionTrabajo.groupBy({
-          by: ['actividadId'],
-          where: { actividadId: { in: actividades.map((a) => a.id) } },
-          _min: { inicioEn: true },
-        })
-      : [];
+    // Cuando se empezo a trabajar de verdad cada bolsa y conteo de monedas por tarea en paralelo.
+    const actividadIds = actividades.map((a) => a.id);
+    const [primerasSesiones, conteoSubtareas] = actividadIds.length
+      ? await Promise.all([
+          this.prisma.sesionTrabajo.groupBy({
+            by: ['actividadId'],
+            where: { actividadId: { in: actividadIds } },
+            _min: { inicioEn: true },
+          }),
+          this.prisma.subtarea.groupBy({
+            by: ['actividadId', 'completada'],
+            where: { actividadId: { in: actividadIds } },
+            _count: { _all: true },
+          }),
+        ])
+      : [[], []];
     const inicioTrabajo = new Map(primerasSesiones.map((s) => [s.actividadId, s._min.inicioEn]));
+    const monedasPorActividad = new Map<string, { total: number; listas: number }>();
+    for (const row of conteoSubtareas) {
+      const actual = monedasPorActividad.get(row.actividadId) ?? { total: 0, listas: 0 };
+      const cant = row._count._all;
+      actual.total += cant;
+      if (row.completada) actual.listas += cant;
+      monedasPorActividad.set(row.actividadId, actual);
+    }
 
     // Padres con candado secuencial activado: sus hijas directas se desbloquean en orden.
     const padresBloqueados = new Set(
@@ -160,7 +174,7 @@ export class NodosService {
       { ordenEnRama: number; bloqueadaPorOrden: boolean; prerequisitoTitulo: string | null }
     >();
     for (const hermanas of ordenHijasPorPadre.values()) {
-      hermanas.sort((x, y) => x.orden - y.orden);
+      hermanas.sort((x, y) => x.orden - y.orden || x.creadoEn.getTime() - y.creadoEn.getTime());
       let previaPendiente: string | null = null;
       hermanas.forEach((h, idx) => {
         estadoSecuencia.set(h.id, {
@@ -175,13 +189,14 @@ export class NodosService {
     }
 
     return {
-      actividades: actividades.map(({ subtareas, ...a }) => {
+      actividades: actividades.map((a) => {
         const seq = estadoSecuencia.get(a.id);
+        const monedas = monedasPorActividad.get(a.id);
         return {
           ...a,
           inicioTrabajoEn: inicioTrabajo.get(a.id) ?? null,
-          monedas: subtareas.length,
-          monedasListas: subtareas.filter((m) => m.completada).length,
+          monedas: monedas?.total ?? 0,
+          monedasListas: monedas?.listas ?? 0,
           bloqueadaPorOrden: seq?.bloqueadaPorOrden ?? false,
           prerequisitoTitulo: seq?.prerequisitoTitulo ?? null,
           ordenEnRama: seq?.ordenEnRama ?? null,

@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import { randomUUID } from 'crypto';
 import * as argon2 from 'argon2';
 import { permisosEfectivos } from '../../common/rbac';
@@ -290,21 +289,6 @@ export class AuthService {
 
     invalidarCacheUsuario(u.id);
     return firmarSesion(this.jwt, actualizado);
-  }
-
-  /** Limpieza diaria de tokens de refresco expirados para mantener acotada la tabla. */
-  @Cron(CronExpression.EVERY_DAY_AT_4AM)
-  async purgarTokensExpirados() {
-    try {
-      const { count } = await this.prisma.tokenRefresco.deleteMany({
-        where: { expiraEn: { lt: new Date() } },
-      });
-      if (count > 0) {
-        this.registro.log(`Purga programada: ${count} token(s) de refresco expirados eliminados.`);
-      }
-    } catch (error) {
-      this.registro.warn(`No se pudieron purgar tokens expirados: ${(error as Error).message}`);
-    }
   }
 
   /** Un fallo de auditoria nunca debe cambiar la respuesta del login. */

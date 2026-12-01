@@ -142,11 +142,21 @@ export class ActividadesService {
       where: { id, eliminadoEn: null, ...filtroActividadOrganizacion(u) },
       include: {
         proyecto: { select: { nombre: true } },
+        actividadPadre: { select: { bloquearOrdenHijas: true } },
         subtareas: { orderBy: { orden: 'asc' } },
         responsable: { select: { id: true, nombreCompleto: true } },
-        comentarios: {
-          orderBy: { creadoEn: 'desc' },
-          include: { autor: { select: { nombreCompleto: true } } },
+        evidencias: {
+          where: { eliminadaEn: null },
+          orderBy: { subidaEn: 'desc' },
+          select: {
+            id: true,
+            nombreArchivo: true,
+            tipoMime: true,
+            tamanoBytes: true,
+            subidaEn: true,
+            subidaPorId: true,
+            subidaPor: { select: { nombreCompleto: true } },
+          },
         },
         audiosComentario: {
           orderBy: { creadoEn: 'asc' },
@@ -168,11 +178,26 @@ export class ActividadesService {
 
     const [tiempos, bloqueo] = await Promise.all([
       this.segundosPorActividad([actividad.id]),
-      this.estadoBloqueoPorSecuencia(actividad.id, actividad.actividadPadreId),
+      this.estadoBloqueoPorSecuencia(
+        actividad.id,
+        actividad.actividadPadreId,
+        actividad.actividadPadre?.bloquearOrdenHijas,
+      ),
     ]);
-    const { audiosComentario, _count, ...resto } = actividad as typeof actividad & {
-      _count?: { hijas?: number };
-    };
+    const { audiosComentario, evidencias, actividadPadre: _padre, _count, ...resto } =
+      actividad as typeof actividad & {
+        actividadPadre?: { bloquearOrdenHijas: boolean } | null;
+        evidencias?: Array<{
+          id: string;
+          nombreArchivo: string;
+          tipoMime: string;
+          tamanoBytes: number;
+          subidaEn: Date;
+          subidaPorId: string;
+          subidaPor: { nombreCompleto: string };
+        }>;
+        _count?: { hijas?: number };
+      };
     return {
       ...resto,
       bloquearOrdenHijas: Boolean(actividad.bloquearOrdenHijas),
@@ -184,6 +209,12 @@ export class ActividadesService {
       puedeEditarInstrucciones: puedeEditarInstrucciones(u, actividad.creadoPorId),
       // Comentarios de voz: cada quien graba los suyos y borra los propios.
       audios: (audiosComentario ?? []).map((a) => ({ ...a, puedeEliminar: puedeEliminarAudio(u, a.autor.id) })),
+      evidencias: (evidencias ?? []).map(({ subidaPorId, ...ev }) => ({
+        ...ev,
+        puedeEliminar:
+          actividad.estado !== 'COMPLETADA' &&
+          (subidaPorId === u.id || u.rol === 'ADMINISTRADOR'),
+      })),
       puedeGrabarAudio: puedeGrabarAudio(u, actividad),
     };
   }
@@ -196,6 +227,7 @@ export class ActividadesService {
   async estadoBloqueoPorSecuencia(
     actividadId: string,
     actividadPadreId?: string | null,
+    bloquearPadre?: boolean,
   ): Promise<{
     bloqueada: boolean;
     prerequisitoId: string | null;
@@ -205,11 +237,15 @@ export class ActividadesService {
       return { bloqueada: false, prerequisitoId: null, prerequisitoTitulo: null };
     }
 
-    const padre = await this.prisma.actividad.findFirst({
-      where: { id: actividadPadreId, eliminadoEn: null },
-      select: { id: true, bloquearOrdenHijas: true },
-    });
-    if (!padre || !padre.bloquearOrdenHijas) {
+    let padreBloqueado = bloquearPadre;
+    if (padreBloqueado === undefined) {
+      const padre = await this.prisma.actividad.findFirst({
+        where: { id: actividadPadreId, eliminadoEn: null },
+        select: { id: true, bloquearOrdenHijas: true },
+      });
+      padreBloqueado = Boolean(padre?.bloquearOrdenHijas);
+    }
+    if (!padreBloqueado) {
       return { bloqueada: false, prerequisitoId: null, prerequisitoTitulo: null };
     }
 
@@ -286,48 +322,79 @@ export class ActividadesService {
    * era miembro del proyecto, se la agrega, igual que al derivar.
    */
   async crear(u: UsuarioActual, dto: CrearActividadDto) {
-    const organizacionId = exigirOrganizacion(u);
-    // La tarea nace dentro de un proyecto de la propia empresa, nunca de otra.
-    const proyecto = await this.prisma.proyecto.findFirst({
-      where: { id: dto.proyectoId, eliminadoEn: null, organizacionId },
-      select: { id: true },
-    });
-    if (!proyecto) throw new NotFoundException('El proyecto no existe o no pertenece a tu organizacion.');
-
     const responsableId = dto.responsableId ?? u.id;
     const paraOtraPersona = responsableId !== u.id;
-    if (paraOtraPersona) {
-      if (!u.permisos.includes(PERMISOS.ACTIVIDADES_GESTIONAR)) {
-        throw new ForbiddenException('No tienes permiso para asignar tareas a otras personas.');
+    if (paraOtraPersona && !u.permisos.includes(PERMISOS.ACTIVIDADES_GESTIONAR)) {
+      throw new ForbiddenException('No tienes permiso para asignar tareas a otras personas.');
+    }
+
+    const [proyecto, persona, padre] = await Promise.all([
+      this.prisma.proyecto.findFirst({
+        where: { id: dto.proyectoId, eliminadoEn: null, ...filtroOrganizacion(u) },
+        select: {
+          id: true,
+          organizacionId: true,
+          propietarioId: true,
+          ...(u.rol === 'TRABAJADOR'
+            ? { miembros: { where: { usuarioId: u.id }, select: { usuarioId: true } } }
+            : {}),
+        },
+      }),
+      paraOtraPersona
+        ? this.prisma.usuario.findFirst({
+            where: u.organizacionId ? { id: responsableId, organizacionId: u.organizacionId } : { id: responsableId },
+            select: { id: true, activo: true, organizacionId: true },
+          })
+        : Promise.resolve(null),
+      dto.actividadPadreId
+        ? this.prisma.actividad.findFirst({
+            where: { id: dto.actividadPadreId, proyectoId: dto.proyectoId, eliminadoEn: null },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (!proyecto) throw new NotFoundException('El proyecto no existe o no pertenece a tu organizacion.');
+    const organizacionId = proyecto.organizacionId ?? u.organizacionId;
+
+    if (u.rol === 'TRABAJADOR') {
+      const esPropietarioOMiembro =
+        proyecto.propietarioId === u.id ||
+        (proyecto.miembros?.some((m) => m.usuarioId === u.id) ?? false);
+      if (!esPropietarioOMiembro) {
+        const tieneTarea = await this.prisma.actividad.findFirst({
+          where: { proyectoId: dto.proyectoId, responsableId: u.id, eliminadoEn: null },
+          select: { id: true },
+        });
+        if (!tieneTarea) {
+          throw new ForbiddenException('No estás asignado a este proyecto.');
+        }
       }
-      const persona = await this.prisma.usuario.findFirst({
-        where: { id: responsableId, organizacionId },
-        select: { id: true, activo: true },
-      });
-      if (!persona) throw new NotFoundException('La persona no existe o no pertenece a tu organizacion.');
+    }
+
+    if (paraOtraPersona) {
+      if (!persona || (proyecto.organizacionId && persona.organizacionId && persona.organizacionId !== proyecto.organizacionId)) {
+        throw new NotFoundException('La persona no existe o no pertenece a tu organizacion.');
+      }
       if (!persona.activo) throw new BadRequestException('Esa persona esta desactivada.');
     }
 
-    if (dto.actividadPadreId) {
-      const padre = await this.prisma.actividad.findFirst({
-        where: { id: dto.actividadPadreId, proyectoId: dto.proyectoId, eliminadoEn: null },
-        select: { id: true },
-      });
-      if (!padre) throw new BadRequestException('La tarea padre no pertenece a este proyecto.');
+    if (dto.actividadPadreId && !padre) {
+      throw new BadRequestException('La tarea padre no pertenece a este proyecto.');
     }
 
-    // La tarea nueva queda al final de sus hermanas en el mapa.
-    const ultimaHermana = await this.prisma.actividad.findFirst({
-      where: {
-        proyectoId: dto.proyectoId,
-        actividadPadreId: dto.actividadPadreId ?? null,
-        eliminadoEn: null,
-      },
-      orderBy: { orden: 'desc' },
-      select: { orden: true },
-    });
-
     const creada = await this.prisma.$transaction(async (tx) => {
+      // La tarea nueva queda al final de sus hermanas en el mapa (dentro de la transaccion).
+      const ultimaHermana = await tx.actividad.findFirst({
+        where: {
+          proyectoId: dto.proyectoId,
+          actividadPadreId: dto.actividadPadreId ?? null,
+          eliminadoEn: null,
+        },
+        orderBy: { orden: 'desc' },
+        select: { orden: true },
+      });
+
       const nueva = await tx.actividad.create({
         data: {
           proyectoId: dto.proyectoId,
@@ -362,7 +429,7 @@ export class ActividadesService {
       return nueva;
     });
 
-    if (paraOtraPersona) {
+    if (paraOtraPersona && organizacionId) {
       await this.notificaciones?.crear({
         usuarioId: responsableId,
         organizacionId,
@@ -396,33 +463,53 @@ export class ActividadesService {
         throw new BadRequestException('Una tarea no puede ser padre de si misma.');
       }
 
-      const padre = await this.prisma.actividad.findFirst({
-        where: { id: nuevoPadreId, proyectoId: actividad.proyectoId, eliminadoEn: null },
-        select: { id: true },
-      });
+      const [padre, delProyecto] = await Promise.all([
+        this.prisma.actividad.findFirst({
+          where: { id: nuevoPadreId, proyectoId: actividad.proyectoId, eliminadoEn: null },
+          select: { id: true },
+        }),
+        this.prisma.actividad.findMany({
+          where: { proyectoId: actividad.proyectoId, eliminadoEn: null },
+          select: { id: true, actividadPadreId: true },
+        }),
+      ]);
       if (!padre) throw new BadRequestException('La tarea padre no pertenece a este proyecto.');
 
-      // Camina hacia arriba desde el padre propuesto: si en el camino aparece
+      // Camina hacia arriba desde el padre propuesto en memoria: si aparece
       // la propia tarea, el cambio la colgaria de su descendiente.
+      const padrePorId = new Map(delProyecto.map((x) => [x.id, x.actividadPadreId]));
+      const visitados = new Set<string>();
       let cursor: string | null = nuevoPadreId;
-      for (let saltos = 0; cursor && saltos < 200; saltos++) {
+      while (cursor && !visitados.has(cursor)) {
         if (cursor === id) {
           throw new BadRequestException(
             'Ese cambio formaria un ciclo: la tarea no puede depender de su propia rama.',
           );
         }
-        const fila: { actividadPadreId: string | null } | null =
-          await this.prisma.actividad.findUnique({
-            where: { id: cursor },
-            select: { actividadPadreId: true },
-          });
-        cursor = fila?.actividadPadreId ?? null;
+        visitados.add(cursor);
+        cursor = padrePorId.get(cursor) ?? null;
       }
     }
 
+    const ultimaHermana = await this.prisma.actividad.findFirst({
+      where: {
+        proyectoId: actividad.proyectoId,
+        actividadPadreId: nuevoPadreId,
+        eliminadoEn: null,
+        id: { not: id },
+      },
+      orderBy: { orden: 'desc' },
+      select: { orden: true },
+    });
+
     return this.prisma.actividad.update({
       where: { id },
-      data: { actividadPadreId: nuevoPadreId },
+      data: {
+        actividadPadreId: nuevoPadreId,
+        orden: (ultimaHermana?.orden ?? -1) + 1,
+        posicionNodo: Prisma.DbNull,
+        ladosLinea: Prisma.DbNull,
+      },
       select: {
         id: true,
         titulo: true,
@@ -462,22 +549,26 @@ export class ActividadesService {
 
       const porId = new Map(actividades.map((a) => [a.id, a]));
       const guardadas = [];
-      for (const cambio of dto.cambios) {
-        const posiciones = posicionesPorOrientacion(porId.get(cambio.id)!.posicionNodo);
-        if (cambio.posicion) {
-          posiciones[dto.orientacion] = { x: cambio.posicion.x, y: cambio.posicion.y };
-        } else {
-          delete posiciones[dto.orientacion];
-        }
-        guardadas.push(
-          await tx.actividad.update({
-            where: { id: cambio.id },
-            data: {
-              posicionNodo: Object.keys(posiciones).length ? posiciones : Prisma.DbNull,
-            },
-            select: { id: true, posicionNodo: true },
+      for (let i = 0; i < dto.cambios.length; i += 25) {
+        const lote = dto.cambios.slice(i, i + 25);
+        const resLote = await Promise.all(
+          lote.map((cambio) => {
+            const posiciones = posicionesPorOrientacion(porId.get(cambio.id)!.posicionNodo);
+            if (cambio.posicion) {
+              posiciones[dto.orientacion] = { x: cambio.posicion.x, y: cambio.posicion.y };
+            } else {
+              delete posiciones[dto.orientacion];
+            }
+            return tx.actividad.update({
+              where: { id: cambio.id },
+              data: {
+                posicionNodo: Object.keys(posiciones).length ? posiciones : Prisma.DbNull,
+              },
+              select: { id: true, posicionNodo: true },
+            });
           }),
         );
+        guardadas.push(...resLote);
       }
       return guardadas;
     });
@@ -509,26 +600,30 @@ export class ActividadesService {
 
       const porId = new Map(actividades.map((a) => [a.id, a]));
       const guardadas = [];
-      for (const cambio of dto.cambios) {
-        const lados = ladosPorOrientacion(porId.get(cambio.id)!.ladosLinea);
-        const nuevos: LadosFijados = {};
-        if (cambio.lados?.salida) {
-          nuevos.salida = cambio.lados.salida;
-          if (typeof cambio.lados.salidaPos === 'number') nuevos.salidaPos = cambio.lados.salidaPos;
-        }
-        if (cambio.lados?.entrada) {
-          nuevos.entrada = cambio.lados.entrada;
-          if (typeof cambio.lados.entradaPos === 'number') nuevos.entradaPos = cambio.lados.entradaPos;
-        }
-        if (Object.keys(nuevos).length) lados[dto.orientacion] = nuevos;
-        else delete lados[dto.orientacion];
-        guardadas.push(
-          await tx.actividad.update({
-            where: { id: cambio.id },
-            data: { ladosLinea: Object.keys(lados).length ? lados : Prisma.DbNull },
-            select: { id: true, ladosLinea: true },
+      for (let i = 0; i < dto.cambios.length; i += 25) {
+        const lote = dto.cambios.slice(i, i + 25);
+        const resLote = await Promise.all(
+          lote.map((cambio) => {
+            const lados = ladosPorOrientacion(porId.get(cambio.id)!.ladosLinea);
+            const nuevos: LadosFijados = {};
+            if (cambio.lados?.salida) {
+              nuevos.salida = cambio.lados.salida;
+              if (typeof cambio.lados.salidaPos === 'number') nuevos.salidaPos = cambio.lados.salidaPos;
+            }
+            if (cambio.lados?.entrada) {
+              nuevos.entrada = cambio.lados.entrada;
+              if (typeof cambio.lados.entradaPos === 'number') nuevos.entradaPos = cambio.lados.entradaPos;
+            }
+            if (Object.keys(nuevos).length) lados[dto.orientacion] = nuevos;
+            else delete lados[dto.orientacion];
+            return tx.actividad.update({
+              where: { id: cambio.id },
+              data: { ladosLinea: Object.keys(lados).length ? lados : Prisma.DbNull },
+              select: { id: true, ladosLinea: true },
+            });
           }),
         );
+        guardadas.push(...resLote);
       }
       return guardadas;
     });
@@ -785,16 +880,23 @@ export class ActividadesService {
     }
 
     if (dto.estado === 'COMPLETADA') {
-      const sesionViva = await this.prisma.sesionTrabajo.findFirst({
-        where: { actividadId: id, estado: { in: ['ACTIVA', 'PAUSADA'] } },
-        select: { id: true },
-      });
+      const [sesionViva, evidencias] = await Promise.all([
+        this.prisma.sesionTrabajo.findFirst({
+          where: { actividadId: id, estado: { in: ['ACTIVA', 'PAUSADA'] } },
+          select: { id: true },
+        }),
+        this.prisma.evidencia.count({ where: { actividadId: id, eliminadaEn: null } }),
+      ]);
       if (sesionViva) {
         throw new BadRequestException(
           'Cierra primero el cronometro de esta tarea para terminarla.',
         );
       }
-      await this.exigirEvidencia(id);
+      if (evidencias === 0) {
+        throw new BadRequestException(
+          'Adjunta al menos una evidencia del trabajo antes de dar la tarea por completada.',
+        );
+      }
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -882,19 +984,29 @@ export class ActividadesService {
       throw new NotFoundException('La actividad no existe o ya fue eliminada.');
     }
 
-    // Buscar recursivamente todas las ramas hijas descendientes
-    const todosDescendientesIds: string[] = [id];
-    let capaActual = [id];
-    while (capaActual.length > 0) {
-      const hijas: { id: string }[] = await this.prisma.actividad.findMany({
-        where: { actividadPadreId: { in: capaActual }, eliminadoEn: null },
-        select: { id: true },
-      });
-      if (hijas.length === 0) break;
-      const idsHijas = hijas.map((h) => h.id);
-      todosDescendientesIds.push(...idsHijas);
-      capaActual = idsHijas;
+    // Obtener nodos activos del proyecto en una sola consulta y recolectar descendientes en memoria
+    const delProyecto = await this.prisma.actividad.findMany({
+      where: { proyectoId: actividad.proyecto.id, eliminadoEn: null },
+      select: { id: true, actividadPadreId: true },
+    });
+    const hijasPorPadre = new Map<string, string[]>();
+    for (const n of delProyecto) {
+      if (!n.actividadPadreId) continue;
+      const lista = hijasPorPadre.get(n.actividadPadreId);
+      if (lista) lista.push(n.id);
+      else hijasPorPadre.set(n.actividadPadreId, [n.id]);
     }
+    const visitados = new Set<string>([id]);
+    const cola = [id];
+    while (cola.length > 0) {
+      const actual = cola.pop()!;
+      for (const hijaId of hijasPorPadre.get(actual) ?? []) {
+        if (visitados.has(hijaId)) continue;
+        visitados.add(hijaId);
+        cola.push(hijaId);
+      }
+    }
+    const todosDescendientesIds = Array.from(visitados);
 
     const ahora = new Date();
 

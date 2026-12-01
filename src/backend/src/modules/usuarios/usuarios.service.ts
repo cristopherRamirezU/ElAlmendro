@@ -47,9 +47,13 @@ export class UsuariosService {
   }
 
   /**
-   * Lista todos los usuarios con soporte de filtros por rol, estado y búsqueda por nombre o correo.
+   * Lista todos los usuarios con soporte de filtros por rol, estado, búsqueda
+   * y paginacion opcional (`pagina`/`limite`).
    */
-  async listarTodos(actor: UsuarioActual, filtros?: { rol?: Rol; activo?: boolean; busqueda?: string }) {
+  async listarTodos(
+    actor: UsuarioActual,
+    filtros?: { rol?: Rol; activo?: boolean; busqueda?: string; pagina?: number; limite?: number },
+  ) {
     const where: any = { ...filtroOrganizacion(actor) };
 
     if (filtros?.rol) {
@@ -73,28 +77,53 @@ export class UsuariosService {
       ];
     }
 
-    const usuarios = await this.prisma.usuario.findMany({
-      where,
-      select: {
-        id: true,
-        email: true,
-        nombreCompleto: true,
-        rol: true,
-        zonaHoraria: true,
-        activo: true,
-        organizacionId: true,
-        permisosExtra: true,
-        creadoEn: true,
-        actualizadoEn: true,
-        _count: {
-          select: {
-            sesiones: true,
-            jornadas: true,
-            actividades: true,
-          },
+    const select = {
+      id: true,
+      email: true,
+      nombreCompleto: true,
+      rol: true,
+      zonaHoraria: true,
+      activo: true,
+      organizacionId: true,
+      permisosExtra: true,
+      creadoEn: true,
+      actualizadoEn: true,
+      _count: {
+        select: {
+          sesiones: true,
+          jornadas: true,
+          actividades: true,
         },
       },
-      orderBy: [{ activo: 'desc' }, { nombreCompleto: 'asc' }],
+    };
+    const orderBy = [{ activo: 'desc' as const }, { nombreCompleto: 'asc' as const }];
+
+    const paginado = filtros?.pagina !== undefined || filtros?.limite !== undefined;
+    if (paginado) {
+      const pagina = Math.max(1, Math.floor(filtros?.pagina || 1));
+      const limite = Math.min(100, Math.max(1, Math.floor(filtros?.limite || 25)));
+      const saltar = (pagina - 1) * limite;
+      const [usuarios, total] = await Promise.all([
+        this.prisma.usuario.findMany({ where, select, orderBy, skip: saltar, take: limite }),
+        this.prisma.usuario.count({ where }),
+      ]);
+      return {
+        items: usuarios.map((u) => ({
+          ...u,
+          permisos: permisosEfectivos(u.rol, u.permisosExtra),
+        })),
+        total,
+        pagina,
+        limite,
+        totalPaginas: Math.max(1, Math.ceil(total / limite)),
+      };
+    }
+
+    const usuarios = await this.prisma.usuario.findMany({
+      where,
+      select,
+      orderBy,
+      take: 500,
     });
 
     return usuarios.map((u) => ({
@@ -145,24 +174,22 @@ export class UsuariosService {
     // Toda cuenta nace dentro de la empresa de quien la crea. Las cuentas de
     // una empresa nueva las crea SUPER_ADMIN desde /organizaciones.
     const organizacionId = exigirOrganizacion(actor);
-    {
-      const org = await this.prisma.organizacion.findUnique({
+    const email = normalizarCorreo(dto.email);
+    const [org, existente] = await Promise.all([
+      this.prisma.organizacion.findUnique({
         where: { id: organizacionId },
         include: { _count: { select: { usuarios: { where: { activo: true } } } } },
-      });
+      }),
+      this.prisma.usuario.findUnique({
+        where: { email },
+      }),
+    ]);
 
-      if (org && org._count.usuarios >= org.maxUsuarios) {
-        throw new BadRequestException(
-          `Has alcanzado el límite máximo de ${org.maxUsuarios} usuarios permitidos en tu plan SaaS. Contacta al administrador para aumentar la capacidad.`,
-        );
-      }
+    if (org && org._count.usuarios >= org.maxUsuarios) {
+      throw new BadRequestException(
+        `Has alcanzado el límite máximo de ${org.maxUsuarios} usuarios permitidos en tu plan SaaS. Contacta al administrador para aumentar la capacidad.`,
+      );
     }
-
-    const email = normalizarCorreo(dto.email);
-
-    const existente = await this.prisma.usuario.findUnique({
-      where: { email },
-    });
 
     if (existente) {
       throw new ConflictException(CORREO_EN_USO(email));

@@ -35,7 +35,7 @@ describe('DashboardService', () => {
       { estado: 'EN_PROGRESO', _count: { _all: 3 } },
       { estado: 'COMPLETADA', _count: { _all: 5 } },
     ]);
-    prisma.$queryRaw.mockResolvedValue([{ segundos: 7200 }] as never);
+    prisma.$queryRaw.mockResolvedValue([{ segundosHoy: 3600, segundosSemana: 7200 }] as never);
 
     const res = await servicio.resumen(ADMIN);
 
@@ -49,7 +49,7 @@ describe('DashboardService', () => {
         { estado: 'EN_PROGRESO', total: 3 },
         { estado: 'COMPLETADA', total: 5 },
       ],
-      segundosHoy: 7200,
+      segundosHoy: 3600,
       segundosSemana: 7200,
     });
   });
@@ -58,7 +58,7 @@ describe('DashboardService', () => {
     prisma.sesionTrabajo.findMany.mockResolvedValue([] as never);
     prisma.jornada.count.mockResolvedValue(10);
     (prisma.actividad.groupBy as jest.Mock).mockResolvedValue([]);
-    prisma.$queryRaw.mockResolvedValue([{ segundos: 0 }] as never);
+    prisma.$queryRaw.mockResolvedValue([{ segundosHoy: 0, segundosSemana: 0 }] as never);
 
     await servicio.resumen(SUPER_ADMIN);
 
@@ -68,11 +68,9 @@ describe('DashboardService', () => {
   });
 
   it('calcula progresoPersonal agrupando estados de tareas del trabajador', async () => {
-    prisma.$queryRaw
-      .mockResolvedValueOnce([{ segundos: 3600 }] as never)
-      .mockResolvedValueOnce([{ segundos: 14400 }] as never)
-      .mockResolvedValueOnce([{ dias: 4 }] as never)
-      .mockResolvedValueOnce([{ total: 5 }] as never);
+    prisma.$queryRaw.mockResolvedValueOnce([
+      { segundosSemana: 3600, segundosMes: 14400, diasLaborados: 4, totalJornadas: 5 },
+    ] as never);
     (prisma.actividad.groupBy as jest.Mock).mockResolvedValue([
       { estado: 'PENDIENTE', _count: { _all: 2 } },
       { estado: 'EN_PROGRESO', _count: { _all: 1 } },

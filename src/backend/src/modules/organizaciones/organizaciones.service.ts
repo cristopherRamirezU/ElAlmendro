@@ -18,7 +18,7 @@ import { UsuarioActual } from '../../common/usuario-actual.decorator';
 export class OrganizacionesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async listar(buscar?: string, activo?: boolean) {
+  async listar(buscar?: string, activo?: boolean, paginacion?: { pagina?: number; limite?: number }) {
     const where: any = {};
     if (activo !== undefined) {
       where.activo = activo;
@@ -32,20 +32,15 @@ export class OrganizacionesService {
       ];
     }
 
-    const organizaciones = await this.prisma.organizacion.findMany({
-      where,
-      orderBy: { creadoEn: 'desc' },
-      include: {
-        _count: {
-          select: {
-            usuarios: { where: { activo: true } },
-            proyectos: { where: { eliminadoEn: null } },
-          },
+    const include = {
+      _count: {
+        select: {
+          usuarios: { where: { activo: true } },
+          proyectos: { where: { eliminadoEn: null } },
         },
       },
-    });
-
-    return organizaciones.map((org) => ({
+    };
+    const mapear = (org: any) => ({
       id: org.id,
       nombre: org.nombre,
       slug: org.slug,
@@ -58,7 +53,40 @@ export class OrganizacionesService {
       actualizadoEn: org.actualizadoEn,
       totalUsuarios: org._count.usuarios,
       totalProyectos: org._count.proyectos,
-    }));
+    });
+
+    const paginado = paginacion?.pagina !== undefined || paginacion?.limite !== undefined;
+    if (paginado) {
+      const pagina = Math.max(1, Math.floor(paginacion?.pagina || 1));
+      const limite = Math.min(100, Math.max(1, Math.floor(paginacion?.limite || 25)));
+      const saltar = (pagina - 1) * limite;
+      const [organizaciones, total] = await Promise.all([
+        this.prisma.organizacion.findMany({
+          where,
+          orderBy: { creadoEn: 'desc' },
+          include,
+          skip: saltar,
+          take: limite,
+        }),
+        this.prisma.organizacion.count({ where }),
+      ]);
+      return {
+        items: organizaciones.map(mapear),
+        total,
+        pagina,
+        limite,
+        totalPaginas: Math.max(1, Math.ceil(total / limite)),
+      };
+    }
+
+    const organizaciones = await this.prisma.organizacion.findMany({
+      where,
+      orderBy: { creadoEn: 'desc' },
+      include,
+      take: 500,
+    });
+
+    return organizaciones.map(mapear);
   }
 
   async obtenerPorId(id: string) {
@@ -119,24 +147,21 @@ export class OrganizacionesService {
       );
     }
 
-    const existeSlug = await this.prisma.organizacion.findUnique({
-      where: { slug },
-    });
+    const [existeSlug, existeRut, existeEmail] = await Promise.all([
+      this.prisma.organizacion.findUnique({ where: { slug } }),
+      rut ? this.prisma.organizacion.findUnique({ where: { rut } }) : Promise.resolve(null),
+      adminEmail ? this.prisma.usuario.findUnique({ where: { email: adminEmail } }) : Promise.resolve(null),
+    ]);
+
     if (existeSlug) {
       throw new ConflictException(`Ya existe una organización con el slug "${slug}".`);
     }
-
-    if (rut) {
-      const existeRut = await this.prisma.organizacion.findUnique({ where: { rut } });
-      if (existeRut) {
-        throw new ConflictException(`Ya existe una organización con el RUT "${rut}".`);
-      }
+    if (rut && existeRut) {
+      throw new ConflictException(`Ya existe una organización con el RUT "${rut}".`);
     }
-
     // El correo del admin es unico en toda la plataforma: si ya pertenece a
     // cualquier cuenta, de esta u otra empresa, no se reutiliza.
     if (adminEmail) {
-      const existeEmail = await this.prisma.usuario.findUnique({ where: { email: adminEmail } });
       if (existeEmail) {
         throw new ConflictException(
           `El correo "${adminEmail}" ya está registrado en la plataforma. Usa un correo distinto para el administrador.`,
@@ -312,28 +337,31 @@ export class OrganizacionesService {
   }
 
   async obtenerMetricasGlobales() {
-    const [totalOrganizaciones, activas, inactivas, totalUsuarios, totalProyectos, planes] =
-      await Promise.all([
-        this.prisma.organizacion.count(),
-        this.prisma.organizacion.count({ where: { activo: true } }),
-        this.prisma.organizacion.count({ where: { activo: false } }),
-        this.prisma.usuario.count({ where: { rol: { not: Rol.SUPER_ADMIN }, activo: true } }),
-        this.prisma.proyecto.count({ where: { eliminadoEn: null } }),
-        this.prisma.organizacion.groupBy({
-          by: ['plan'],
-          _count: { id: true },
-        }),
-      ]);
+    const [gruposOrg, totalUsuarios, totalProyectos] = await Promise.all([
+      this.prisma.organizacion.groupBy({
+        by: ['plan', 'activo'],
+        _count: { id: true },
+      }),
+      this.prisma.usuario.count({ where: { rol: { not: Rol.SUPER_ADMIN }, activo: true } }),
+      this.prisma.proyecto.count({ where: { eliminadoEn: null } }),
+    ]);
 
+    let totalOrganizaciones = 0;
+    let activas = 0;
+    let inactivas = 0;
     const distribucionPlanes: Record<string, number> = {
       GRATIS: 0,
       PRO: 0,
       EMPRESA: 0,
     };
 
-    planes.forEach((p) => {
-      distribucionPlanes[p.plan] = p._count.id;
-    });
+    for (const g of gruposOrg) {
+      const cant = g._count.id;
+      totalOrganizaciones += cant;
+      if (g.activo) activas += cant;
+      else inactivas += cant;
+      distribucionPlanes[g.plan] = (distribucionPlanes[g.plan] ?? 0) + cant;
+    }
 
     return {
       totalOrganizaciones,

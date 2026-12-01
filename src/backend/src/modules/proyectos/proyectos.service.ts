@@ -136,27 +136,28 @@ export class ProyectosService {
     });
     if (!proyecto) throw new NotFoundException('El proyecto no existe o no pertenece a tu organización.');
 
-    const actualizado = await this.prisma.proyecto.update({
-      where: { id },
-      data: {
-        ...(dto.nombre !== undefined ? { nombre: dto.nombre } : {}),
-        ...(dto.descripcion !== undefined ? { descripcion: dto.descripcion } : {}),
-      },
-      select: {
-        id: true,
-        nombre: true,
-        descripcion: true,
-        estado: true,
-        creadoEn: true,
-        _count: {
-          select: { actividades: { where: { eliminadoEn: null } } },
+    const [actualizado, tareasCompletadas] = await Promise.all([
+      this.prisma.proyecto.update({
+        where: { id },
+        data: {
+          ...(dto.nombre !== undefined ? { nombre: dto.nombre } : {}),
+          ...(dto.descripcion !== undefined ? { descripcion: dto.descripcion } : {}),
         },
-        actividades: {
-          where: { eliminadoEn: null },
-          select: { estado: true },
+        select: {
+          id: true,
+          nombre: true,
+          descripcion: true,
+          estado: true,
+          creadoEn: true,
+          _count: {
+            select: { actividades: { where: { eliminadoEn: null } } },
+          },
         },
-      },
-    });
+      }),
+      this.prisma.actividad.count({
+        where: { proyectoId: id, eliminadoEn: null, estado: 'COMPLETADA' },
+      }),
+    ]);
 
     return {
       id: actualizado.id,
@@ -165,7 +166,7 @@ export class ProyectosService {
       estado: actualizado.estado,
       creadoEn: actualizado.creadoEn,
       totalTareas: actualizado._count.actividades,
-      tareasCompletadas: actualizado.actividades.filter((a) => a.estado === 'COMPLETADA').length,
+      tareasCompletadas,
     };
   }
 
@@ -262,16 +263,17 @@ export class ProyectosService {
   /** Quitar a alguien del equipo. Sus tareas siguen a su nombre: eso se resuelve reasignando. */
   async quitarMiembro(id: string, u: UsuarioActual, usuarioId: string) {
     const actorId = u.id;
-    const proyecto = await this.prisma.proyecto.findFirst({
-      where: { id, eliminadoEn: null, ...filtroOrganizacion(u) },
-      select: { id: true, organizacionId: true },
-    });
+    const [proyecto, miembro] = await Promise.all([
+      this.prisma.proyecto.findFirst({
+        where: { id, eliminadoEn: null, ...filtroOrganizacion(u) },
+        select: { id: true, organizacionId: true },
+      }),
+      this.prisma.miembroProyecto.findUnique({
+        where: { proyectoId_usuarioId: { proyectoId: id, usuarioId } },
+        select: { rolEnProyecto: true },
+      }),
+    ]);
     if (!proyecto) throw new NotFoundException('El proyecto no existe o no pertenece a tu organización.');
-
-    const miembro = await this.prisma.miembroProyecto.findUnique({
-      where: { proyectoId_usuarioId: { proyectoId: id, usuarioId } },
-      select: { rolEnProyecto: true },
-    });
     if (!miembro) throw new NotFoundException('Esa persona no es miembro del proyecto.');
 
     await this.prisma.$transaction([

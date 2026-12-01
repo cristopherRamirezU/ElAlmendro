@@ -67,12 +67,15 @@ describe('NodosService', () => {
         creadoEn: inicio,
         fechaLimite: null,
         completadaEn: null,
-        subtareas: [{ completada: true }, { completada: false }],
       },
     ] as never);
     prisma.derivacion.findMany.mockResolvedValue([] as never);
     (prisma.sesionTrabajo.groupBy as jest.Mock).mockResolvedValue([
       { actividadId: 'act-1', _min: { inicioEn: inicio } },
+    ]);
+    (prisma.subtarea.groupBy as jest.Mock).mockResolvedValue([
+      { actividadId: 'act-1', completada: true, _count: { _all: 1 } },
+      { actividadId: 'act-1', completada: false, _count: { _all: 1 } },
     ]);
 
     const res = await servicio.arbol(ADMIN, 'proy-1');
@@ -112,7 +115,6 @@ describe('NodosService', () => {
         creadoEn: base,
         fechaLimite: null,
         completadaEn: null,
-        subtareas: [],
       },
       {
         id: 'hija-1',
@@ -129,7 +131,6 @@ describe('NodosService', () => {
         creadoEn: base,
         fechaLimite: null,
         completadaEn: null,
-        subtareas: [],
       },
       {
         id: 'hija-2',
@@ -146,11 +147,11 @@ describe('NodosService', () => {
         creadoEn: base,
         fechaLimite: null,
         completadaEn: null,
-        subtareas: [],
       },
     ] as never);
     prisma.derivacion.findMany.mockResolvedValue([] as never);
     (prisma.sesionTrabajo.groupBy as jest.Mock).mockResolvedValue([]);
+    (prisma.subtarea.groupBy as jest.Mock).mockResolvedValue([]);
 
     const res = await servicio.arbol(ADMIN, 'proy-1');
     const h1 = res.actividades.find((a) => a.id === 'hija-1');
