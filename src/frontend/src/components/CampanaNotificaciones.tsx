@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bell, CheckCheck } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -21,25 +21,68 @@ function puntoPorTipo(tipo: string): string {
 }
 
 const TTL_CACHE_NOTIFICACIONES_MS = 60_000;
-interface CacheNotificaciones {
+interface EstadoNotificaciones {
   items: NotificacionItem[];
   noLeidas: number;
   actualizadaEn: number;
 }
-let cacheNotificaciones: CacheNotificaciones | null = null;
+const ESTADO_VACIO: EstadoNotificaciones = { items: [], noLeidas: 0, actualizadaEn: 0 };
+let estadoNotif: EstadoNotificaciones = ESTADO_VACIO;
+let cargaEnVuelo: Promise<void> | null = null;
+let instanciasMontadas = 0;
+let quitarSocket: (() => void) | null = null;
+const oyentes = new Set<() => void>();
+
+function emitirNotif() {
+  for (const fn of oyentes) fn();
+}
+
+function suscribirNotif(cb: () => void) {
+  oyentes.add(cb);
+  return () => {
+    oyentes.delete(cb);
+  };
+}
+
+function leerEstadoNotif() {
+  return estadoNotif;
+}
+
+function leerEstadoNotifServidor() {
+  return ESTADO_VACIO;
+}
 
 function guardarCacheNotif(items: NotificacionItem[], noLeidas: number) {
-  cacheNotificaciones = { items, noLeidas, actualizadaEn: Date.now() };
+  estadoNotif = { items, noLeidas, actualizadaEn: Date.now() };
+  emitirNotif();
+}
+
+function cargarNotificacionesUnica() {
+  if (cargaEnVuelo) return cargaEnVuelo;
+  cargaEnVuelo = api
+    .get<RespuestaNotificaciones>('/notificaciones')
+    .then((res) => {
+      guardarCacheNotif(res.items ?? [], res.noLeidas ?? 0);
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      cargaEnVuelo = null;
+    });
+  return cargaEnVuelo;
 }
 
 export function limpiarCacheNotificaciones() {
-  cacheNotificaciones = null;
+  estadoNotif = ESTADO_VACIO;
+  cargaEnVuelo = null;
+  emitirNotif();
 }
 
 /**
  * Campana de notificaciones en tiempo real en la cabecera.
  * Recibe avisos sobre asignaciones, derivaciones, mensajes/audios en nodos
  * y autocierres mediante Socket.IO (`/notificaciones`).
+ * Comparte estado global para evitar peticiones y listeners duplicados cuando
+ * coexisten la cabecera movil y la barra de escritorio.
  */
 export default function CampanaNotificaciones({
   posicion = 'cabecera',
@@ -48,46 +91,39 @@ export default function CampanaNotificaciones({
 }) {
   const router = useRouter();
   const [abierto, setAbierto] = useState(false);
-  const [items, setItems] = useState<NotificacionItem[]>(() => cacheNotificaciones?.items ?? []);
-  const [noLeidas, setNoLeidas] = useState(() => cacheNotificaciones?.noLeidas ?? 0);
+  const { items, noLeidas } = useSyncExternalStore(
+    suscribirNotif,
+    leerEstadoNotif,
+    leerEstadoNotifServidor,
+  );
   const contenedorRef = useRef<HTMLDivElement>(null);
-
-  const cargar = useCallback(() => {
-    api
-      .get<RespuestaNotificaciones>('/notificaciones')
-      .then((res) => {
-        const nuevosItems = res.items ?? [];
-        const nuevasNoLeidas = res.noLeidas ?? 0;
-        setItems(nuevosItems);
-        setNoLeidas(nuevasNoLeidas);
-        guardarCacheNotif(nuevosItems, nuevasNoLeidas);
-      })
-      .catch(() => undefined);
-  }, []);
 
   useEffect(() => {
     const fresca =
-      cacheNotificaciones !== null &&
-      Date.now() - cacheNotificaciones.actualizadaEn < TTL_CACHE_NOTIFICACIONES_MS;
-    if (!fresca) cargar();
-    const socket = socketNotificaciones();
-    const alRecibir = (nueva: NotificacionItem) => {
-      setItems((prev) => {
-        if (prev.some((n) => n.id === nueva.id)) return prev;
-        const siguientes = [nueva, ...prev].slice(0, 25);
-        setNoLeidas((n) => {
-          const total = n + 1;
-          guardarCacheNotif(siguientes, total);
-          return total;
-        });
-        return siguientes;
-      });
-    };
-    socket.on('notificacion:nueva', alRecibir);
+      estadoNotif.actualizadaEn > 0 &&
+      Date.now() - estadoNotif.actualizadaEn < TTL_CACHE_NOTIFICACIONES_MS;
+    if (!fresca) void cargarNotificacionesUnica();
+
+    instanciasMontadas += 1;
+    if (!quitarSocket) {
+      const socket = socketNotificaciones();
+      const alRecibir = (nueva: NotificacionItem) => {
+        if (estadoNotif.items.some((n) => n.id === nueva.id)) return;
+        const siguientes = [nueva, ...estadoNotif.items].slice(0, 25);
+        guardarCacheNotif(siguientes, estadoNotif.noLeidas + 1);
+      };
+      socket.on('notificacion:nueva', alRecibir);
+      quitarSocket = () => {
+        socket.off('notificacion:nueva', alRecibir);
+        quitarSocket = null;
+      };
+    }
+
     return () => {
-      socket.off('notificacion:nueva', alRecibir);
+      instanciasMontadas = Math.max(0, instanciasMontadas - 1);
+      if (instanciasMontadas === 0) quitarSocket?.();
     };
-  }, [cargar]);
+  }, []);
 
   useEffect(() => {
     if (!abierto) return;
@@ -114,8 +150,6 @@ export default function CampanaNotificaciones({
         item.id === n.id ? { ...item, leidaEn: marca } : item,
       );
       const nuevasNoLeidas = Math.max(0, noLeidas - 1);
-      setItems(siguientes);
-      setNoLeidas(nuevasNoLeidas);
       guardarCacheNotif(siguientes, nuevasNoLeidas);
       api.patch(`/notificaciones/${n.id}/leer`).catch(() => undefined);
     }
@@ -127,8 +161,6 @@ export default function CampanaNotificaciones({
     if (noLeidas === 0) return;
     const ahora = new Date().toISOString();
     const siguientes = items.map((item) => ({ ...item, leidaEn: item.leidaEn ?? ahora }));
-    setItems(siguientes);
-    setNoLeidas(0);
     guardarCacheNotif(siguientes, 0);
     await api.post('/notificaciones/leer-todas').catch(() => undefined);
   }

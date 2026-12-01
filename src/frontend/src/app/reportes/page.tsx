@@ -9,17 +9,24 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Building2, CalendarDays, ChevronDown, Download } from 'lucide-react';
 import Marco from '@/components/Marco';
 import Selector from '@/components/ui/Selector';
 import { EsqueletoPagina, EsqueletoTabla } from '@/components/ui/Esqueleto';
-import GraficoBarras from '@/components/reportes/GraficoBarras';
-import CartaGantt from '@/components/reportes/CartaGantt';
+
+const GraficoBarras = dynamic(() => import('@/components/reportes/GraficoBarras'), {
+  loading: () => <EsqueletoTabla filas={5} columnas={3} />,
+});
+const CartaGantt = dynamic(() => import('@/components/reportes/CartaGantt'), {
+  loading: () => <EsqueletoTabla filas={5} columnas={6} />,
+});
 import { api, ErrorApi, URL_API, OrganizacionItem, Usuario } from '@/lib/api';
 import { useTienePermiso } from '@/lib/sesion';
 import { PERMISOS } from '@/lib/rbac';
-import { useDatosCache } from '@/lib/cacheDatos';
+import { queryKeys } from '@/lib/queryKeys';
 import { HorasActividad, HorasTrabajador, TareaGantt } from '@/lib/tipos';
 import { duracion, etiquetaPlan } from '@/lib/formato';
 import {
@@ -128,20 +135,50 @@ function ReportesContenido() {
   const cargar = useCallback(async () => {
     const q = rango;
 
-    const [trabajadores, actividades, gantt] = await Promise.all([
+    const [trabajadores, actividades] = await Promise.all([
       api.get<HorasTrabajador[]>(`/reportes/horas?${q}`),
       api.get<HorasActividad[]>(`/reportes/actividades?${q}`),
-      api.get<TareaGantt[]>(`/reportes/gantt?${q}`),
     ]);
-    return { trabajadores, actividades, gantt };
+    return { trabajadores, actividades };
   }, [rango]);
 
   // Clave de cache reactiva al periodo y al inquilino seleccionado
   const claveCache = `reportes:${dias}:${esSuperAdmin ? orgSeleccionada || 'global' : 'org'}`;
-  const { datos, cargando, error, recargar } = useDatosCache(claveCache, cargar);
+  const {
+    data: datos,
+    isLoading: cargando,
+    error,
+    refetch: recargar,
+  } = useQuery({
+    queryKey: queryKeys.reportes(claveCache),
+    queryFn: cargar,
+  });
   const trabajadores = datos?.trabajadores ?? [];
   const actividades = datos?.actividades ?? [];
-  const gantt = datos?.gantt ?? [];
+
+  // La Carta Gantt solo se consulta cuando el usuario abre esa pestaña.
+  const [ganttPorClave, setGanttPorClave] = useState<Record<string, TareaGantt[]>>({});
+  const [cargandoGantt, setCargandoGantt] = useState(false);
+  const gantt = ganttPorClave[claveCache] ?? [];
+  const tieneGantt = claveCache in ganttPorClave;
+
+  useEffect(() => {
+    if (vista !== 'gantt' || tieneGantt) return;
+    let vigente = true;
+    setCargandoGantt(true);
+    api
+      .get<TareaGantt[]>(`/reportes/gantt?${rango}`)
+      .then((lista) => {
+        if (vigente) setGanttPorClave((prev) => ({ ...prev, [claveCache]: lista }));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (vigente) setCargandoGantt(false);
+      });
+    return () => {
+      vigente = false;
+    };
+  }, [vista, tieneGantt, rango, claveCache]);
 
   useEffect(() => {
     if (error instanceof ErrorApi && error.estado === 401) router.replace('/login');
@@ -482,7 +519,7 @@ function ReportesContenido() {
             Haz clic en una tarea para ver fechas, responsable y enlace directo al mapa.
           </span>
         </div>
-        {cargando ? (
+        {cargandoGantt && !tieneGantt ? (
           <EsqueletoTabla filas={5} columnas={6} />
         ) : (
           <CartaGantt tareas={gantt} desdeIso={desdeIso} hastaIso={hastaIso} />

@@ -19,37 +19,45 @@ function Orbe({ x, y, r, color }: { x: number; y: number; r: number; color: stri
   );
 }
 
-export default function LogoTimeFlow({ tamano = 64, className = '' }: { tamano?: number; className?: string }) {
+export default function LogoTimeFlow({
+  tamano = 64,
+  className = '',
+  animado = true,
+}: {
+  tamano?: number;
+  className?: string;
+  animado?: boolean;
+}) {
   return (
     <svg
       viewBox="0 0 200 200"
       width={tamano}
       height={tamano}
       aria-hidden
-      className={`lg-logo overflow-visible ${className}`}
+      className={`${animado ? 'lg-logo ' : ''}overflow-visible ${className}`}
     >
       {ORBES.map((o) => (
         <path
           key={`linea-${o.color}`}
-          className="lg-traza"
+          className={animado ? 'lg-traza' : undefined}
           d={`M${NUCLEO.x} ${NUCLEO.y} L${o.x} ${o.y}`}
           fill="none"
           stroke={o.color}
           strokeWidth={13}
           strokeLinecap="round"
           opacity={0.9}
-          style={{ animationDelay: `${o.demoraLinea}s` }}
+          style={animado ? { animationDelay: `${o.demoraLinea}s` } : undefined}
         />
       ))}
       {ORBES.map((o) => (
-        <g key={`orbe-${o.color}`} className={o.mece}>
-          <g className="lg-pop" style={{ animationDelay: `${o.demoraOrbe}s` }}>
+        <g key={`orbe-${o.color}`} className={animado ? o.mece : undefined}>
+          <g className={animado ? 'lg-pop' : undefined} style={animado ? { animationDelay: `${o.demoraOrbe}s` } : undefined}>
             <Orbe {...o} />
           </g>
         </g>
       ))}
-      <g className="lg-pop" style={{ animationDelay: '0.1s' }}>
-        <g className="lg-late">
+      <g className={animado ? 'lg-pop' : undefined} style={animado ? { animationDelay: '0.1s' } : undefined}>
+        <g className={animado ? 'lg-late' : undefined}>
           <Orbe {...NUCLEO} />
         </g>
       </g>

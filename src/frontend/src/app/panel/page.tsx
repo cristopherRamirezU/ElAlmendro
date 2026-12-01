@@ -1,19 +1,25 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { BarChart3 } from 'lucide-react';
 import Marco from '@/components/Marco';
 import EquipoProyecto from '@/components/panel/EquipoProyecto';
 import Modal from '@/components/ui/Modal';
 import ModalConfirmacion from '@/components/ui/ModalConfirmacion';
-import { BloqueEsqueleto, EsqueletoTarjetas } from '@/components/ui/Esqueleto';
+import { BloqueEsqueleto, EsqueletoMapa, EsqueletoTarjetas } from '@/components/ui/Esqueleto';
 import { useToast } from '@/components/ui/Toast';
-import ConstelacionProyectos from '@/components/panel/ConstelacionProyectos';
 import VistaResumenProyectos from '@/components/panel/VistaResumenProyectos';
 import BandaAvance from '@/components/panel/BandaAvance';
+
+const ConstelacionProyectos = dynamic(() => import('@/components/panel/ConstelacionProyectos'), {
+  ssr: false,
+  loading: () => <EsqueletoMapa />,
+});
 import { api, ErrorApi, ProgresoPersonalItem, ProyectoItem, Sesion } from '@/lib/api';
-import { useDatosCache } from '@/lib/cacheDatos';
+import { queryKeys } from '@/lib/queryKeys';
 import { useSesion } from '@/lib/sesion';
 import { useColorPrimario } from '@/lib/color';
 
@@ -98,7 +104,16 @@ export default function Panel() {
   const [cargandoProgreso, setCargandoProgreso] = useState(false);
 
   const pedir = useCallback(() => api.get<ProyectoItem[]>('/proyectos/mios'), []);
-  const { datos, cargando, error, recargar: cargar } = useDatosCache('proyectos:mios', pedir);
+  const {
+    data: datos,
+    isLoading: cargando,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: queryKeys.proyectosMios,
+    queryFn: pedir,
+  });
+  const cargar = useCallback(() => refetch(), [refetch]);
   const proyectos = datos ?? [];
 
   useEffect(() => {

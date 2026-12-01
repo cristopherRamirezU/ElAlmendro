@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -29,18 +30,14 @@ import { api, ErrorApi, Jornada, Sesion, Usuario } from '@/lib/api';
 import Avatar from '@/components/ui/Avatar';
 import { ContextoSesion } from '@/lib/sesion';
 import AvisoVersion from './AvisoVersion';
-import ConfirmarSalida from './ConfirmarSalida';
 import InterruptorJornada from './ui/InterruptorJornada';
-import { ProveedorChat } from '@/lib/chat';
+import { limpiarCacheChat, ProveedorChat } from '@/lib/chat';
 import { cerrarSocketChat } from '@/lib/socket';
-import ConsentimientoPoliticas from '@/components/ConsentimientoPoliticas';
 import { cerrarSocketNotificaciones } from '@/lib/notificaciones';
-import ChatFlotante from '@/components/chat/ChatFlotante';
 import InsigniaChat from '@/components/chat/InsigniaChat';
 import CampanaNotificaciones, { limpiarCacheNotificaciones } from '@/components/CampanaNotificaciones';
 import LogoTimeFlow from '@/components/login/LogoTimeFlow';
-import '@/components/login/login.css';
-import { invalidarCacheDatos } from '@/lib/cacheDatos';
+import { limpiarCacheConsultas } from '@/lib/queryClient';
 import {
   esCacheSesionFresca,
   guardarCacheSesion,
@@ -50,7 +47,6 @@ import {
   revalidarSesionUnica,
   suscribirCacheSesion,
 } from '@/lib/cacheSesion';
-import { precalentarRutas } from '@/lib/precalentar';
 import { limpiarBolsaAbierta } from '@/lib/tesoro';
 import {
   aplicarColorMarcaEnDocumento,
@@ -63,7 +59,11 @@ import {
 import { TEMA_FONDO_DEFECTO, useAplicarTemaFondo } from '@/lib/tema';
 import FondoAmbiental from './FondoAmbiental';
 import { EsqueletoPagina } from './ui/Esqueleto';
-import AtajosTeclado, { abrirPanelAtajos } from './ui/AtajosTeclado';
+
+const ConfirmarSalida = dynamic(() => import('./ConfirmarSalida'), { ssr: false });
+const ConsentimientoPoliticas = dynamic(() => import('@/components/ConsentimientoPoliticas'), { ssr: false });
+const ChatFlotante = dynamic(() => import('@/components/chat/ChatFlotante'), { ssr: false });
+const AtajosTeclado = dynamic(() => import('./ui/AtajosTeclado'), { ssr: false });
 
 /** La barra lateral escondida se recuerda en este navegador. */
 const CLAVE_BARRA = 'tf_barra_oculta';
@@ -310,7 +310,7 @@ export default function Marco({
         if (err instanceof ErrorApi && err.estado === 401) {
           limpiarCacheSesion();
           limpiarCacheNotificaciones();
-          invalidarCacheDatos();
+          limpiarCacheConsultas();
           router.replace('/login');
           return;
         }
@@ -333,7 +333,7 @@ export default function Marco({
   }
 
   /** Lleva al mapa del proyecto con el popup de la tarea abierta. */
-  function irATareaAbierta() {
+  const irATareaAbierta = useCallback(() => {
     if (!tareaAbierta?.proyectoId) return;
     const nombre = tareaAbierta.proyecto?.nombre ?? 'Proyecto';
     setAvisoJornada(null);
@@ -344,23 +344,29 @@ export default function Marco({
       // tarea en la direccion, el popup se vuelve a abrir.
       `/nodos?proyectoId=${tareaAbierta.proyectoId}&nombre=${encodeURIComponent(nombre)}&tarea=${tareaAbierta.id}&abrir=${Date.now()}`,
     );
-  }
+  }, [tareaAbierta, router]);
 
-  async function alternarJornada() {
+  const alternarJornada = useCallback(async () => {
     setAvisoJornada(null);
     setTareaAbierta(null);
-    setJornadaPendiente(!jornada);
+    const estabaAbierta = Boolean(jornada);
+    setJornadaPendiente(!estabaAbierta);
     try {
-      await api.post(jornada ? '/jornadas/salida' : '/jornadas/entrada');
-      const j = await api.get<Jornada | null>('/jornadas/actual');
-      if (usuario) guardarCacheSesion({ usuario, jornada: j });
+      const resp = await api.post<Jornada | null>(estabaAbierta ? '/jornadas/salida' : '/jornadas/entrada');
+      const nuevaJornada = estabaAbierta ? null : resp;
+      if (usuario) guardarCacheSesion({ usuario, jornada: nuevaJornada });
     } catch (err) {
       setAvisoJornada(err instanceof ErrorApi ? err.message : 'No se pudo actualizar la jornada.');
-      if (jornada) await buscarTareaAbierta();
+      if (estabaAbierta) await buscarTareaAbierta();
     } finally {
       setJornadaPendiente(null);
     }
-  }
+  }, [jornada, usuario]);
+
+  const descartarAvisoJornada = useCallback(() => {
+    setAvisoJornada(null);
+    setTareaAbierta(null);
+  }, []);
 
   // Con la jornada abierta, cerrar o recargar la pestaña pide confirmacion: el
   // navegador muestra su propio aviso (su texto no se puede personalizar).
@@ -432,7 +438,8 @@ export default function Marco({
     cerrarSocketNotificaciones();
     limpiarCacheSesion();
     limpiarCacheNotificaciones();
-    invalidarCacheDatos();
+    limpiarCacheChat();
+    limpiarCacheConsultas();
     limpiarBolsaAbierta();
     await api.post('/auth/logout');
     router.replace('/login');
@@ -455,14 +462,32 @@ export default function Marco({
     await cerrarSesion();
   }
 
-  // En desarrollo, compila por adelantado las demas pantallas del menu.
-  useEffect(() => {
-    if (!usuario) return;
-    const rutas = SECCIONES.filter(
-      (s) => !s.permisoRequerido || usuario.permisos?.includes(s.permisoRequerido),
-    ).map((s) => s.href);
-    precalentarRutas(rutas.filter((h) => h !== activo));
-  }, [usuario, activo]);
+  const valorControlesMarco = useMemo<DatosControlesMarco>(
+    () => ({
+      usuario,
+      jornada,
+      jornadaPendiente,
+      avisoJornada,
+      tareaAbierta,
+      colorPrimario,
+      textoSobreSuave,
+      alternarJornada,
+      irATareaAbierta,
+      descartarAvisoJornada,
+    }),
+    [
+      usuario,
+      jornada,
+      jornadaPendiente,
+      avisoJornada,
+      tareaAbierta,
+      colorPrimario,
+      textoSobreSuave,
+      alternarJornada,
+      irATareaAbierta,
+      descartarAvisoJornada,
+    ],
+  );
 
   if (!listo) {
     return <EsqueletoPagina />;
@@ -486,23 +511,7 @@ export default function Marco({
 
   const contenido = (
     <ContextoSesion.Provider value={usuario}>
-      <ContextoControlesMarco.Provider
-        value={{
-          usuario,
-          jornada,
-          jornadaPendiente,
-          avisoJornada,
-          tareaAbierta,
-          colorPrimario,
-          textoSobreSuave,
-          alternarJornada,
-          irATareaAbierta,
-          descartarAvisoJornada: () => {
-            setAvisoJornada(null);
-            setTareaAbierta(null);
-          },
-        }}
-      >
+      <ContextoControlesMarco.Provider value={valorControlesMarco}>
       <AvisoVersion />
       {confirmandoSalida && (
         <ConfirmarSalida
@@ -542,9 +551,9 @@ export default function Marco({
                 ? 'Mostrar barra lateral (En jornada activa)'
                 : 'Mostrar barra lateral (Fuera de jornada)'
             }
-            className="fixed left-4 top-3 z-40 hidden h-9 items-center gap-2 rounded-full border border-[var(--tf-borde-fuerte)] bg-[var(--tf-superficie-solida)]/95 px-2.5 text-[var(--tf-texto-tenue)] shadow-lg backdrop-blur-md transition hover:border-[var(--color-primario)] hover:text-[var(--tf-texto)] md:inline-flex"
+            className="fixed left-4 top-3 z-40 hidden h-9 items-center gap-2 rounded-full border border-[var(--tf-borde-fuerte)] bg-[var(--tf-superficie-solida)]/95 px-2.5 text-[var(--tf-texto-tenue)] shadow-lg transition hover:border-[var(--color-primario)] hover:text-[var(--tf-texto)] md:inline-flex"
           >
-            <LogoTimeFlow tamano={20} className="h-5 w-5 shrink-0" />
+            <LogoTimeFlow tamano={20} animado={false} className="h-5 w-5 shrink-0" />
             <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
               {jornada && (
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
@@ -562,10 +571,10 @@ export default function Marco({
         )}
 
         <aside
-          className={`relative z-30 w-60 shrink-0 flex-col gap-1 border-r border-[var(--tf-borde)] bg-[var(--tf-sidebar)] p-4 backdrop-blur-xl ${barraOculta ? 'hidden' : 'hidden md:flex'}`}
+          className={`relative z-30 w-60 shrink-0 flex-col gap-1 border-r border-[var(--tf-borde)] bg-[var(--tf-sidebar)] p-4 ${barraOculta ? 'hidden' : 'hidden md:flex'}`}
         >
           <div className="mb-4 flex items-center gap-3 border-b border-[var(--tf-borde)] px-2 pb-4 pt-1">
-            <LogoTimeFlow tamano={40} className="h-10 w-10 shrink-0" />
+            <LogoTimeFlow tamano={40} animado={false} className="h-10 w-10 shrink-0" />
             <div className="min-w-0 flex-1">
               <p className="tf-display text-[15px] font-bold leading-tight text-[var(--tf-texto)]">TimeFlow</p>
               <p className="text-[11px] text-[var(--tf-texto-tenue)]">Jornada · Actividades</p>
@@ -649,7 +658,7 @@ export default function Marco({
                 </button>
                 <button
                   type="button"
-                  onClick={abrirPanelAtajos}
+                  onClick={() => window.dispatchEvent(new CustomEvent('tf:abrir-atajos'))}
                   title="Atajos de teclado (?)"
                   aria-label="Atajos de teclado"
                   className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[var(--tf-texto-suave)] transition hover:bg-[var(--tf-hover)] hover:text-[var(--tf-texto)]"
@@ -671,7 +680,7 @@ export default function Marco({
             />
             <aside className="relative z-10 flex h-full w-72 max-w-[82vw] flex-col gap-1 border-r border-[var(--tf-borde)] bg-[var(--tf-superficie-solida)] p-4 shadow-2xl">
               <div className="mb-4 flex items-center gap-3 px-2 py-2">
-                <LogoTimeFlow tamano={36} className="h-9 w-9 shrink-0" />
+                <LogoTimeFlow tamano={36} animado={false} className="h-9 w-9 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="font-bold leading-tight text-[var(--tf-texto)]">TimeFlow</p>
                   <p className="text-[11px] text-[var(--tf-texto-tenue)]">Jornada · Actividades</p>
@@ -779,7 +788,7 @@ export default function Marco({
             </div>
           ) : (
             <header
-              className={`relative z-30 flex flex-wrap items-center gap-3 border-b border-[var(--tf-borde)] bg-[var(--tf-sidebar)] px-4 py-3.5 backdrop-blur-xl md:px-6 md:py-4 ${
+              className={`relative z-30 flex flex-wrap items-center gap-3 border-b border-[var(--tf-borde)] bg-[var(--tf-sidebar)] px-4 py-3.5 md:px-6 md:py-4 ${
                 controlesEnSidebar ? 'md:hidden' : ''
               }`}
             >
@@ -800,7 +809,7 @@ export default function Marco({
                   aria-label="Mostrar la barra lateral"
                   className="hidden h-9 items-center gap-2 rounded-xl pl-1 pr-3 text-[var(--tf-texto-tenue)] transition hover:bg-[var(--tf-hover)] hover:text-[var(--tf-texto)] md:flex"
                 >
-                  <LogoTimeFlow tamano={28} className="h-7 w-7 shrink-0" />
+                  <LogoTimeFlow tamano={28} animado={false} className="h-7 w-7 shrink-0" />
                   <ChevronsRight size={16} aria-hidden />
                 </button>
               )}

@@ -89,6 +89,22 @@ export default function CartaGantt({
   }, [tareas, filtroProyecto, filtroEstado, soloActivas]);
 
   const hoyClave = DateTime.now().setZone(zona).toFormat('yyyy-MM-dd');
+  const columnasDias = useMemo(
+    () =>
+      diasVentana.map((fecha) => {
+        const d = DateTime.fromISO(fecha, { zone: zona });
+        return {
+          fecha,
+          dia: d.day,
+          mes: d.month,
+          inicialDia: d.toFormat('ccccc', { locale: 'es' }),
+          esFinde: d.weekday >= 6,
+          esHoy: fecha === hoyClave,
+          tituloFecha: fechaLarga(fecha),
+        };
+      }),
+    [diasVentana, zona, hoyClave],
+  );
   const primeroVentana = diasVentana[0] ?? '';
   const ultimoVentana = diasVentana[diasVentana.length - 1] ?? '';
 
@@ -211,30 +227,25 @@ export default function CartaGantt({
               <div className="sticky left-0 z-20 flex items-center border-r border-[var(--tf-borde)] bg-[var(--tf-superficie-solida)] px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--tf-texto-tenue)]">
                 Tarea ({filtradas.length})
               </div>
-              {diasVentana.map((fecha) => {
-                const d = DateTime.fromISO(fecha, { zone: zona });
-                const esFinde = d.weekday >= 6;
-                const esHoy = fecha === hoyClave;
-                return (
+              {columnasDias.map((col) => (
                   <div
-                    key={fecha}
+                    key={col.fecha}
                     className={`border-r border-[var(--tf-borde)] px-1 py-1.5 text-center last:border-r-0 ${
-                      esHoy
+                      col.esHoy
                         ? 'bg-sky-500/15 text-[var(--tf-acento-azul)]'
-                        : esFinde
+                        : col.esFinde
                           ? 'bg-[var(--tf-hover)] text-[var(--tf-texto-suave)]'
                           : 'text-[var(--tf-texto-tenue)]'
                     }`}
                   >
                     <span className="block font-mono text-[10px] font-semibold leading-tight">
-                      {d.day}/{d.month}
+                      {col.dia}/{col.mes}
                     </span>
                     <span className="block text-[9px] uppercase opacity-75">
-                      {d.toFormat('ccccc', { locale: 'es' })}
+                      {col.inicialDia}
                     </span>
                   </div>
-                );
-              })}
+              ))}
             </div>
 
             {/* Filas de tareas */}
@@ -324,27 +335,24 @@ export default function CartaGantt({
                         />
                       )}
 
-                      {diasVentana.map((fecha) => {
-                        const segDia = porDia.get(fecha) ?? 0;
-                        const d = DateTime.fromISO(fecha, { zone: zona });
-                        const esFinde = d.weekday >= 6;
-                        const esHoy = fecha === hoyClave;
-                        const esLimite = limiteClave === fecha;
+                      {columnasDias.map((col) => {
+                        const segDia = porDia.get(col.fecha) ?? 0;
+                        const esLimite = limiteClave === col.fecha;
 
                         return (
                           <div
-                            key={fecha}
+                            key={col.fecha}
                             title={
                               segDia > 0
-                                ? `${t.titulo} · ${fechaLarga(fecha)}: ${duracion(segDia)}`
+                                ? `${t.titulo} · ${col.tituloFecha}: ${duracion(segDia)}`
                                 : esLimite
-                                  ? `${t.titulo} · Fecha límite (${fechaLarga(fecha)})`
+                                  ? `${t.titulo} · Fecha límite (${col.tituloFecha})`
                                   : undefined
                             }
                             className={`relative z-[2] flex h-11 items-center justify-center border-r border-[var(--tf-borde)] last:border-r-0 ${
-                              esHoy
+                              col.esHoy
                                 ? 'bg-sky-500/10'
-                                : esFinde
+                                : col.esFinde
                                   ? 'bg-[var(--tf-hover)]'
                                   : ''
                             }`}

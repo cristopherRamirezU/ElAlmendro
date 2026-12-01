@@ -1,7 +1,7 @@
 'use client';
 
-import { use, useEffect, useState } from 'react';
-import { Actividad, api, ErrorApi, Usuario } from '@/lib/api';
+import { use, useCallback, useEffect, useState } from 'react';
+import { api, ErrorApi, Usuario } from '@/lib/api';
 import { guardarCacheSesion, leerCacheSesion } from '@/lib/cacheSesion';
 import { aplicarColorMarcaEnDocumento, useColorPrimario } from '@/lib/color';
 import { useAplicarTemaFondo, useTemaFondo } from '@/lib/tema';
@@ -51,18 +51,15 @@ export default function PaginaBolsa({ params }: { params: Promise<{ id: string }
         })
         .catch(() => undefined);
     }
+  }, []);
 
-    api
-      .get<Actividad>(`/actividades/${id}`)
-      .then((a) => setTitulo(a.titulo))
-      .catch((err) => {
-        if (err instanceof ErrorApi && err.estado === 401) {
-          setError('Inicia sesión en TimeFlow para ver esta tarea.');
-        } else {
-          setError('No se pudo cargar la tarea.');
-        }
-      });
-  }, [id]);
+  const manejarError = useCallback((err: unknown) => {
+    if (err instanceof ErrorApi && err.estado === 401) {
+      setError('Inicia sesión en TimeFlow para ver esta tarea.');
+    } else {
+      setError('No se pudo cargar la tarea.');
+    }
+  }, []);
 
   if (error) {
     return (
@@ -72,34 +69,35 @@ export default function PaginaBolsa({ params }: { params: Promise<{ id: string }
     );
   }
 
-  if (!titulo) {
-    return (
-      <main className="tf-ventana-aparte grid min-h-screen place-items-center p-6">
-        <div className="w-full max-w-md">
-          <EsqueletoPanelTarea />
-        </div>
-      </main>
-    );
-  }
-
   return (
     <main className="tf-ventana-aparte flex h-screen flex-col text-[var(--tf-texto)]">
-      <ContenidoBolsa
-        bolsaId={id}
-        titulo={titulo}
-        modo={soloReloj ? 'reloj' : 'completo'}
-        acciones={
-          <button
-            onClick={() => cambiarTamano(!soloReloj)}
-            title={soloReloj ? 'Ver la tarea completa' : 'Dejar solo el cronómetro'}
-            aria-label={soloReloj ? 'Ver la tarea completa' : 'Dejar solo el cronómetro'}
-            className="grid h-8 w-8 place-items-center rounded-full border border-[var(--tf-borde)] text-[var(--tf-texto-tenue)] transition hover:bg-[var(--tf-hover)] hover:text-[var(--tf-texto)]"
-          >
-            {soloReloj ? '⤢' : '—'}
-          </button>
-        }
-        onCambio={avisarCambioDeTesoro}
-      />
+      {!titulo && (
+        <div className="grid flex-1 place-items-center p-6">
+          <div className="w-full max-w-md">
+            <EsqueletoPanelTarea />
+          </div>
+        </div>
+      )}
+      <div className={titulo ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+        <ContenidoBolsa
+          bolsaId={id}
+          titulo={titulo ?? ''}
+          onTitulo={setTitulo}
+          onError={manejarError}
+          modo={soloReloj ? 'reloj' : 'completo'}
+          acciones={
+            <button
+              onClick={() => cambiarTamano(!soloReloj)}
+              title={soloReloj ? 'Ver la tarea completa' : 'Dejar solo el cronómetro'}
+              aria-label={soloReloj ? 'Ver la tarea completa' : 'Dejar solo el cronómetro'}
+              className="grid h-8 w-8 place-items-center rounded-full border border-[var(--tf-borde)] text-[var(--tf-texto-tenue)] transition hover:bg-[var(--tf-hover)] hover:text-[var(--tf-texto)]"
+            >
+              {soloReloj ? '⤢' : '—'}
+            </button>
+          }
+          onCambio={avisarCambioDeTesoro}
+        />
+      </div>
     </main>
   );
 }

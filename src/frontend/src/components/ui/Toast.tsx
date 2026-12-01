@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -128,8 +129,10 @@ export function ProveedorToast({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const valorContexto = useMemo(() => ({ toast, descartar }), [toast, descartar]);
+
   return (
-    <ContextoToast.Provider value={{ toast, descartar }}>
+    <ContextoToast.Provider value={valorContexto}>
       {children}
       {items.length > 0 && (
         <div

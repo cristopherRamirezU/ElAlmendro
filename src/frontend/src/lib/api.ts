@@ -247,6 +247,14 @@ export interface OrganizacionItem {
   totalProyectos: number;
 }
 
+export interface Paginado<T> {
+  items: T[];
+  total: number;
+  pagina: number;
+  limite: number;
+  totalPaginas: number;
+}
+
 export interface MetricasSaaS {
   totalOrganizaciones: number;
   activas: number;
@@ -345,6 +353,8 @@ export interface Actividad {
   puedeEditarInstrucciones?: boolean;
   /** Solo en el detalle: comentarios de voz, del mas antiguo al mas nuevo. */
   audios?: AudioComentario[];
+  /** Solo en el detalle: evidencias vigentes, para evitar peticion extra. */
+  evidencias?: Evidencia[];
   /** Solo en el detalle: quien trabaja la tarea puede grabarle audios. */
   puedeGrabarAudio?: boolean;
   /** Candado secuencial sobre las hijas directas de esta tarea. */

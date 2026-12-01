@@ -1,5 +1,23 @@
 import { zonaActual } from './zona';
 
+const cacheFormateadores = new Map<string, Intl.DateTimeFormat>();
+
+function formateador(
+  locale: string,
+  zona: string,
+  claveTipo: string,
+  opciones: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const clave = `${locale}|${zona}|${claveTipo}`;
+  let fmt = cacheFormateadores.get(clave);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, { timeZone: zona, ...opciones });
+    if (cacheFormateadores.size > 120) cacheFormateadores.clear();
+    cacheFormateadores.set(clave, fmt);
+  }
+  return fmt;
+}
+
 /**
  * Toda marca llega desde la API en UTC. La conversion a la zona local ocurre
  * aqui y solo aqui: es la unica capa que puede hacerlo. La zona es la que
@@ -29,12 +47,11 @@ export function duracion(segundos: number): string {
 
 /** Hora en la zona de quien mira, o en otra (p. ej. la del trabajador). */
 export function hora(iso: string, zona: string = zonaActual()): string {
-  const texto = new Date(iso).toLocaleTimeString('es-CL', {
-    timeZone: zona,
+  const texto = formateador('es-CL', zona, 'hora', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
-  });
+  }).format(new Date(iso));
   return texto
     .replace(/[\u00a0\u202f]/g, ' ')
     .replace(/\s*([ap])\.?\s*m\.?/i, (_, letra: string) => ` ${letra.toUpperCase()}M`)
@@ -185,22 +202,20 @@ export function colorAvatarDe(id: string): string {
 export function fechaLarga(clave: string): string {
   // Una fecha de calendario (sin hora): se lee a mediodia UTC para que ningun
   // desfase la mueva de dia.
-  return new Date(`${clave}T12:00:00Z`).toLocaleDateString('es-CL', {
-    timeZone: 'UTC',
+  return formateador('es-CL', 'UTC', 'fechaLarga', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
-  });
+  }).format(new Date(`${clave}T12:00:00Z`));
 }
 
 /** "14 nov" o "14 nov 2026" en la zona de quien mira. */
 export function fechaCorta(iso: string, zona: string = zonaActual()): string {
-  return new Date(iso).toLocaleDateString('es-CL', {
-    timeZone: zona,
+  return formateador('es-CL', zona, 'fechaCorta', {
     day: 'numeric',
     month: 'short',
-  });
+  }).format(new Date(iso));
 }
 
 /** "Hace un momento", "Hace 5 min", "Hace 2 h", "Ayer" o fecha corta. */
@@ -227,10 +242,13 @@ export function vencimientoRelativo(
 ): { texto: string; tono: 'alerta' | 'peligro' | 'neutro' | 'ok' } | null {
   if (!iso) return null;
   const zona = zonaActual();
-  const formatoClave = (d: Date) =>
-    d.toLocaleDateString('en-CA', { timeZone: zona, year: 'numeric', month: '2-digit', day: '2-digit' });
-  const claveObjetivo = formatoClave(new Date(iso));
-  const claveHoy = formatoClave(new Date());
+  const fmtClave = formateador('en-CA', zona, 'claveCa', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const claveObjetivo = fmtClave.format(new Date(iso));
+  const claveHoy = fmtClave.format(new Date());
   const msObjetivo = new Date(`${claveObjetivo}T12:00:00Z`).getTime();
   const msHoy = new Date(`${claveHoy}T12:00:00Z`).getTime();
   if (Number.isNaN(msObjetivo) || Number.isNaN(msHoy)) return null;
@@ -255,16 +273,15 @@ export function horasBreves(segundos: number): string {
 /** "Hoy", "Ayer" o "lunes 14 de septiembre": separador de dias del chat. */
 export function diaRelativo(iso: string): string {
   const zona = zonaActual();
-  const opciones: Intl.DateTimeFormatOptions = { timeZone: zona, year: 'numeric', month: '2-digit', day: '2-digit' };
-  const clave = new Date(iso).toLocaleDateString('es-CL', opciones);
+  const fmtDia = formateador('es-CL', zona, 'claveCl', { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const clave = fmtDia.format(new Date(iso));
   const hoy = new Date();
-  if (clave === hoy.toLocaleDateString('es-CL', opciones)) return 'Hoy';
+  if (clave === fmtDia.format(hoy)) return 'Hoy';
   const ayer = new Date(hoy.getTime() - 24 * 60 * 60 * 1000);
-  if (clave === ayer.toLocaleDateString('es-CL', opciones)) return 'Ayer';
-  return new Date(iso).toLocaleDateString('es-CL', {
-    timeZone: zona,
+  if (clave === fmtDia.format(ayer)) return 'Ayer';
+  return formateador('es-CL', zona, 'diaLargo', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
-  });
+  }).format(new Date(iso));
 }

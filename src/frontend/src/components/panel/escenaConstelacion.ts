@@ -127,12 +127,12 @@ const ZOOM_FOCO = 0.35;
  * cuadro se arrastraba en Firefox y en equipos sin aceleracion grafica.
  */
 const REDUCCION_DESENFOQUE = 5;
-/** Separacion minima entre cuadros: a 120/144 Hz se dibuja uno de cada dos (60-72 fps); a 60-75 Hz, todos. */
-const INTERVALO_CUADRO_MS = 1000 / 80;
+/** Separacion minima entre cuadros: 60 fps maximo. */
+const INTERVALO_CUADRO_MS = 1000 / 60;
 /** Margen para ir del proyecto a su tarjetita, o de la esfera al boton. */
 const RETENER_S = 0.4;
 /** Sobre esta cantidad de tareas, cada punto de la esfera junta varias. */
-const MAX_PUNTOS = 1500;
+const MAX_PUNTOS = 600;
 /**
  * Con menos tareas que esto, la esfera se completa con puntos de estructura
  * muy tenues (no son tareas), para que el nucleo siempre se vea como esfera.
@@ -708,6 +708,10 @@ export class EscenaConstelacion {
   private anillosVista: Anillo[] = [];
   private escala = 1;
   private puntos: PuntoEsfera[] = [];
+  private puntosOrden: PuntoEsfera[] = [];
+  private ultimaOpacidadFiltros = '';
+  private ultimoCursor = '';
+  private tarjetaAltoCache = 40;
   private nombres = new Map<string, string>();
   private estrellas = Array.from({ length: 120 }, () => ({
     x: Math.random(),
@@ -943,11 +947,11 @@ export class EscenaConstelacion {
     if (v) this.fijo = null;
   }
 
-  /** Clic en "Nuevo proyecto": onda de luz y, un instante despues, el modal. */
+  /** Clic en "Nuevo proyecto": abre el modal de inmediato con onda visual en paralelo. */
   crear() {
     if (!this.conBoton) return;
     this.pulso = 1;
-    setTimeout(() => this.alCrear(), this.reducido ? 0 : 260);
+    this.alCrear();
   }
 
   // ------------------------------------------------------------ eventos
@@ -1132,6 +1136,7 @@ export class EscenaConstelacion {
       k.s = [Math.cos(th) * r, y, Math.sin(th) * r];
     });
     this.puntos = puntos;
+    this.puntosOrden = [...puntos];
   }
 
   /** Nombre recortado con "…" para que quepa en la tarjeta (a escala 1). */
@@ -1155,6 +1160,7 @@ export class EscenaConstelacion {
     this.tarjeta.dataset.visible = String(v);
     // Oculta, sus botones tampoco se alcanzan con el teclado.
     this.tarjeta.inert = !v;
+    if (v) this.tarjetaAltoCache = this.tarjeta.offsetHeight || 40;
   }
 
   // ------------------------------------------------------------ cuadro
@@ -1292,10 +1298,18 @@ export class EscenaConstelacion {
     // Primero llega la camara y despues la tarjetita; al salir, al reves.
     if (this.sel && this.z > 0.92) this.mostrarTarjeta(true);
     if (!this.sel || this.z < 0.85) this.mostrarTarjeta(false);
-    this.filtros.style.opacity = String(1 - eFondo * 0.8);
+    const opacidadFiltros = (1 - eFondo * 0.8).toFixed(2);
+    if (opacidadFiltros !== this.ultimaOpacidadFiltros) {
+      this.ultimaOpacidadFiltros = opacidadFiltros;
+      this.filtros.style.opacity = opacidadFiltros;
+    }
     if (!this.reducido) this.giroEsfera += GIRO_ESFERA * f * (1 - this.ab * 0.8);
     // Solo la esfera y su boton responden al clic: los proyectos se abren desde su tarjetita.
-    this.lienzo.style.cursor = sobreEsfera || sobreBoton ? 'pointer' : 'default';
+    const cursor = sobreEsfera || sobreBoton ? 'pointer' : 'default';
+    if (cursor !== this.ultimoCursor) {
+      this.ultimoCursor = cursor;
+      this.lienzo.style.cursor = cursor;
+    }
 
     // ---------------------------------------------------------- dibujo
     const ctx = this.ctx;
@@ -1377,7 +1391,7 @@ export class EscenaConstelacion {
       // El cajon sale por debajo de la tarjeta, un poco mas angosto que ella
       // (entre sus esquinas redondeadas); si abajo no cabe, sale por encima.
       const [sx, sy] = this.aPantalla(nodoSel.x, nodoSel.y);
-      const alto = this.tarjeta.offsetHeight || 40;
+      const alto = this.tarjetaAltoCache;
       const mitad = (ALTO_CARTA / 2) * nodoSel.s * S;
       // Siempre del ancho de la tarjeta menos sus esquinas: nunca mas ancho que ella.
       const ancho = (ANCHO_CARTA - 20) * nodoSel.s * S;
@@ -1655,7 +1669,8 @@ export class EscenaConstelacion {
       k.Y = Y * ci - Z * si;
       k.Z = Y * si + Z * ci;
     }
-    const orden = [...this.puntos].sort((a, b) => a.Z - b.Z);
+    const orden = this.puntosOrden;
+    orden.sort((a, b) => a.Z - b.Z);
     for (const k of orden) {
       const pz = (k.Z + 1) / 2;
       const p = k.pi >= 0 ? this.proyectos[k.pi] : null;

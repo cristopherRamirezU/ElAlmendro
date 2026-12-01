@@ -48,6 +48,8 @@ export function useGrabadora() {
   const reloj = useRef<number | null>(null);
   const descartar = useRef(false);
 
+  const grabacionUrlRef = useRef<string | null>(null);
+
   const soltarMicrofono = useCallback(() => {
     flujo.current?.getTracks().forEach((t) => t.stop());
     flujo.current = null;
@@ -62,6 +64,7 @@ export function useGrabadora() {
   const limpiar = useCallback(() => {
     setGrabacion((g) => {
       if (g) URL.revokeObjectURL(g.url);
+      grabacionUrlRef.current = null;
       return null;
     });
     setSegundos(0);
@@ -91,7 +94,9 @@ export function useGrabadora() {
         setEstado('inactiva');
         if (descartar.current || trozos.current.length === 0) return;
         const blob = new Blob(trozos.current, { type: r.mimeType || formato || 'audio/webm' });
-        setGrabacion({ blob, segundos: Math.min(duracion, GRABACION_MAXIMA_SEGUNDOS), url: URL.createObjectURL(blob) });
+        const url = URL.createObjectURL(blob);
+        grabacionUrlRef.current = url;
+        setGrabacion({ blob, segundos: Math.min(duracion, GRABACION_MAXIMA_SEGUNDOS), url });
       };
       grabador.current = r;
       inicio.current = Date.now();
@@ -126,6 +131,10 @@ export function useGrabadora() {
       if (grabador.current && grabador.current.state !== 'inactive') grabador.current.stop();
       flujo.current?.getTracks().forEach((t) => t.stop());
       if (reloj.current !== null) window.clearInterval(reloj.current);
+      if (grabacionUrlRef.current) {
+        URL.revokeObjectURL(grabacionUrlRef.current);
+        grabacionUrlRef.current = null;
+      }
     },
     [],
   );

@@ -28,6 +28,8 @@ export default function ContenidoBolsa({
   acciones,
   onCambio,
   onGuardada,
+  onTitulo,
+  onError,
 }: {
   bolsaId: string;
   titulo: string;
@@ -42,6 +44,10 @@ export default function ContenidoBolsa({
   onCambio?: () => void;
   /** La tarea se termino. */
   onGuardada?: () => void;
+  /** Reporta el titulo obtenido al cargar la tarea. */
+  onTitulo?: (titulo: string) => void;
+  /** Reporta errores de carga inicial. */
+  onError?: (err: unknown) => void;
 }) {
   const [actividad, setActividad] = useState<Actividad | null>(null);
   const [sesion, setSesion] = useState<Sesion | null>(null);
@@ -55,21 +61,28 @@ export default function ContenidoBolsa({
   const { toast } = useToast();
 
   const cargar = useCallback(async () => {
-    const [a, s, ev] = await Promise.all([
+    const [a, s] = await Promise.all([
       api.get<Actividad>(`/actividades/${bolsaId}`),
       api.get<Sesion | null>('/sesiones/activa'),
-      api.get<Evidencia[]>(`/evidencias?actividadId=${bolsaId}`),
     ]);
+    const ev =
+      a.evidencias !== undefined
+        ? a.evidencias
+        : await api.get<Evidencia[]>(`/evidencias?actividadId=${bolsaId}`);
     setActividad(a);
     setSesion(s);
     setEvidencias(ev);
     setSegundos(s?.actividad.id === bolsaId ? s.segundosAcumulados : 0);
-  }, [bolsaId]);
+    onTitulo?.(a.titulo);
+  }, [bolsaId, onTitulo]);
 
   useEffect(() => {
     setAviso(null);
-    cargar().catch(() => setAviso('No se pudo cargar la tarea.'));
-  }, [cargar]);
+    cargar().catch((err) => {
+      setAviso('No se pudo cargar la tarea.');
+      onError?.(err);
+    });
+  }, [cargar, onError]);
 
   useEffect(() => {
     if (sesion?.actividad.id !== bolsaId || sesion.estado !== 'ACTIVA') return;

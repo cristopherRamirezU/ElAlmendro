@@ -106,10 +106,8 @@ body {
 
 /* Superficie elevada moderna adaptable a temas oscuros y claros */
 .tf-card-pro {
-  background: var(--tf-superficie);
+  background: var(--tf-superficie-2);
   border: 1px solid var(--tf-borde);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: var(--tf-sombra), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, box-shadow 240ms ease;
 }
@@ -132,26 +130,13 @@ body {
   opacity: 1;
 }
 
-/* Borde luminoso animado para tarjetas protagonistas e Isla Dinamica */
+/* Borde luminoso estatico ligero para tarjetas protagonistas e Isla Dinamica */
 .tf-glow-ring {
   position: relative;
   padding: 1.5px;
   border-radius: 1.15rem;
   overflow: hidden;
-  background: var(--tf-borde-fuerte);
-}
-.tf-glow-ring::before {
-  content: '';
-  position: absolute;
-  inset: -130%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0 58%,
-    var(--color-primario, #0ea5e9) 73%,
-    var(--color-primario-2, #06b6d4) 86%,
-    transparent 100%
-  );
-  animation: tf-gira 6.5s linear infinite;
+  background: linear-gradient(135deg, rgba(var(--tf-primario-rgb, 14, 165, 233), 0.55), var(--tf-borde-fuerte) 55%, rgba(var(--tf-primario-2-rgb, 6, 182, 212), 0.45));
 }
 .tf-glow-inner {
   position: relative;
@@ -159,7 +144,7 @@ body {
   background: var(--tf-superficie-solida);
 }
 
-/* Destello diagonal en botones principales y barras */
+/* Destello sutil al pasar el cursor en botones principales */
 .tf-shimmer-cta {
   position: relative;
   overflow: hidden;
@@ -169,9 +154,12 @@ body {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(110deg, transparent 32%, rgba(255, 255, 255, 0.28) 50%, transparent 68%);
+  background: linear-gradient(110deg, transparent 32%, rgba(255, 255, 255, 0.24) 50%, transparent 68%);
   transform: translateX(-115%);
-  animation: tf-destello-cta 3s ease-in-out infinite;
+  transition: transform 480ms ease;
+}
+.tf-shimmer-cta:hover::after {
+  transform: translateX(130%);
 }
 
 /* Entradas expresivas y escalonadas */
@@ -193,9 +181,11 @@ body {
   animation: tf-crece-x 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.tf-velo-a { animation: tf-deriva-a 26s ease-in-out infinite; }
-.tf-velo-b { animation: tf-deriva-b 32s ease-in-out infinite; }
-.tf-velo-c { animation: tf-deriva-c 28s ease-in-out infinite; }
+.tf-velo-a,
+.tf-velo-b,
+.tf-velo-c {
+  will-change: auto;
+}
 
 @keyframes tf-destello-cta {
   0% { transform: translateX(-115%); }
@@ -269,12 +259,11 @@ body {
  */
 .tf-mapa .react-flow__node,
 .tf-mapa .react-flow__edges {
-  transition: filter 0.25s ease, opacity 0.25s ease;
+  transition: opacity 0.2s ease;
 }
 .tf-mapa.raiz-enfocada .react-flow__node:not(.react-flow__node-raiz),
 .tf-mapa.raiz-enfocada .react-flow__edges {
-  filter: blur(2.5px);
-  opacity: 0.4;
+  opacity: 0.35;
 }
 
 /* Las opciones del menu del nodo principal entran desde arriba, una tras otra. */
@@ -297,20 +286,8 @@ body {
   border-radius: 20px;
   padding: 1.5px;
   overflow: hidden;
+  background: linear-gradient(135deg, var(--color-primario, #0ea5e9), rgba(148, 163, 184, 0.25) 55%, var(--color-primario-2, #06b6d4));
   box-shadow: 0 20px 50px -18px rgba(var(--tf-primario-rgb, 14, 165, 233), 0.55);
-}
-.tf-insignia-marco::before {
-  content: '';
-  position: absolute;
-  inset: -80%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0 55%,
-    var(--color-primario, #0ea5e9) 72%,
-    var(--color-primario-2, #06b6d4) 86%,
-    transparent 100%
-  );
-  animation: tf-gira 8s linear infinite;
 }
 .tf-insignia-cuerpo {
   position: relative;
@@ -628,9 +605,6 @@ body {
   background: linear-gradient(180deg, var(--color-primario, #0ea5e9), var(--color-primario-2, #06b6d4));
   box-shadow: 0 0 10px rgba(var(--tf-primario-rgb, 14, 165, 233), 0.38);
 }
-@keyframes tf-segmento-rayas {
-  to { background-position: 14px 0; }
-}
 .tf-segmento-activo {
   background: repeating-linear-gradient(
     135deg,
@@ -638,7 +612,6 @@ body {
     rgba(var(--tf-primario-rgb, 14, 165, 233), 0.28) 5px 10px
   );
   background-size: 14px 14px;
-  animation: tf-segmento-rayas 0.9s linear infinite;
   box-shadow: 0 0 12px rgba(var(--tf-primario-rgb, 14, 165, 233), 0.35), inset 0 0 0 1px rgba(var(--tf-primario-rgb, 14, 165, 233), 0.5);
 }
 
