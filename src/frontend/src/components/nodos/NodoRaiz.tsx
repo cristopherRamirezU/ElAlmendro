@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { useReactFlow, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import Selector from '@/components/ui/Selector';
 import { ALTO_RAIZ, ANCHO_RAIZ, type Orientacion } from '@/lib/mapaMental';
@@ -30,7 +30,7 @@ export interface DatosNodoRaiz {
   esMapaClaro?: boolean;
   contextoEquipo?: Record<string, ContextoEquipoUsuario>;
   onAlternar: () => void;
-  onAgregarHija?: (titulo: string) => void;
+  onAgregarHija?: (titulo: string) => void | Promise<unknown>;
   /**
    * "Tarea para alguien": crea la tarea ya con responsable. Solo llega si
    * quien mira puede asignar tareas. Devuelve el motivo si el servidor la
@@ -57,7 +57,7 @@ type Modo = 'menu' | 'nueva' | 'para-alguien' | null;
  * alguien"); mientras esta abierto el resto del mapa se desenfoca. Se cierra
  * con Escape o al salir del nodo.
  */
-export default function NodoRaiz({ id, data }: NodeProps) {
+function NodoRaiz({ id, data }: NodeProps) {
   const d = data as DatosNodoRaiz;
   const actualizarManillas = useUpdateNodeInternals();
   const disposicion = disposicionNodo(d.orientacion);
@@ -109,6 +109,32 @@ export default function NodoRaiz({ id, data }: NodeProps) {
     return () => cancelAnimationFrame(id);
   }, [modo, getViewport, setViewport]);
 
+  // Si se esta reconectando una arista en modo edicion, cerrar cualquier menu abierto.
+  useEffect(() => {
+    if (d.recibiendoExtremo && modo !== null) {
+      setModo(null);
+      setTexto('');
+      setResponsableId('');
+      setAviso(null);
+    }
+  }, [d.recibiendoExtremo, modo]);
+
+  // Cerrar el menu o formulario al hacer clic fuera del nodo (sin usar onBlur,
+  // que destruia el formulario cuando disabled={enviando} desenfocaba el boton).
+  useEffect(() => {
+    if (!abierto) return;
+    const alPresionar = (e: PointerEvent) => {
+      if (enviando) return;
+      if (contenedor.current?.contains(e.target as Node)) return;
+      setModo(null);
+      setTexto('');
+      setResponsableId('');
+      setAviso(null);
+    };
+    document.addEventListener('pointerdown', alPresionar);
+    return () => document.removeEventListener('pointerdown', alPresionar);
+  }, [abierto, enviando]);
+
   // Las personas a quien asignar se cargan la primera vez que se pide.
   useEffect(() => {
     if (modo !== 'para-alguien' || personas) return;
@@ -131,32 +157,48 @@ export default function NodoRaiz({ id, data }: NodeProps) {
   }
 
   function abrirMenu() {
-    if (puedeAgregar && modo === null) setModo('menu');
+    if (puedeAgregar && !d.recibiendoExtremo && modo === null) setModo('menu');
   }
 
   function elegir(siguiente: Exclude<Modo, null | 'menu'>) {
     campoResuelto.current = false;
+    setAviso(null);
     setModo(siguiente);
   }
 
-  /** Crea la tarea con lo escrito. Con Enter el foco vuelve al nodo. */
-  function confirmarNueva(devolverFoco = false) {
-    if (campoResuelto.current) return;
+  /** Crea la tarea con lo escrito. Con Enter o clic en Crear el foco vuelve al nodo. */
+  async function confirmarNueva(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (enviando || campoResuelto.current) return;
     const limpio = texto.trim();
-    if (limpio && d.onAgregarHija) d.onAgregarHija(limpio);
-    cerrar(devolverFoco);
+    if (!limpio || !d.onAgregarHija) {
+      cerrar(true);
+      return;
+    }
+    campoResuelto.current = true;
+    setEnviando(true);
+    try {
+      await Promise.resolve(d.onAgregarHija(limpio));
+    } finally {
+      setEnviando(false);
+    }
+    cerrar(true);
   }
 
   async function crearParaAlguien(e: React.FormEvent) {
     e.preventDefault();
+    if (enviando) return;
     const limpio = texto.trim();
     if (!limpio || !responsableId || !d.onAgregarParaAlguien) return;
     setAviso(null);
     setEnviando(true);
-    const motivo = await d.onAgregarParaAlguien(limpio, responsableId);
-    setEnviando(false);
-    if (motivo) setAviso(motivo);
-    else cerrar(true);
+    try {
+      const motivo = await d.onAgregarParaAlguien(limpio, responsableId);
+      if (motivo) setAviso(motivo);
+      else cerrar(true);
+    } finally {
+      setEnviando(false);
+    }
   }
 
   return (
@@ -168,9 +210,11 @@ export default function NodoRaiz({ id, data }: NodeProps) {
       onAnimationEnd={(e) => {
         if (e.target === e.currentTarget) actualizarManillas(id);
       }}
-      onMouseEnter={abrirMenu}
+      onMouseEnter={() => {
+        if (!d.editando && !d.recibiendoExtremo) abrirMenu();
+      }}
       // Con el mouse, salir del nodo cierra el menu; un formulario a medio
-      // escribir se queda hasta que se envie, se cancele o se salga con el foco.
+      // escribir se queda hasta que se envie, se cancele o se haga clic fuera.
       onMouseLeave={() => {
         if (modo === 'menu') cerrar();
       }}
@@ -179,18 +223,10 @@ export default function NodoRaiz({ id, data }: NodeProps) {
           sinReabrir.current = false;
           return;
         }
-        abrirMenu();
-      }}
-      // Se revisa un cuadro despues: al elegir una opcion, su boton desaparece y
-      // el navegador avisa un blur sin destino justo antes de que el campo nuevo
-      // tome el foco. Solo se cierra si el foco de verdad quedo fuera del nodo.
-      onBlur={() => {
-        requestAnimationFrame(() => {
-          if (!contenedor.current?.contains(document.activeElement)) cerrar();
-        });
+        if (!d.editando && !d.recibiendoExtremo) abrirMenu();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && abierto) {
+        if (e.key === 'Escape' && abierto && !enviando) {
           e.stopPropagation();
           cerrar(true);
         }
@@ -293,27 +329,31 @@ export default function NodoRaiz({ id, data }: NodeProps) {
       )}
 
       {modo === 'nueva' && (
-        <div ref={panel} className="nodrag absolute left-0 top-full pt-2">
+        <form
+          onSubmit={confirmarNueva}
+          onClick={(e) => e.stopPropagation()}
+          className="nodrag absolute left-0 top-full z-10 flex items-center gap-1.5 rounded-xl border border-white/20 bg-slate-900/95 p-1.5 shadow-xl"
+          style={d.esMapaClaro ? { borderColor: 'rgba(15,23,42,0.16)', background: '#ffffff' } : undefined}
+        >
           <input
+            ref={panel as React.RefObject<HTMLInputElement>}
             autoFocus
             value={texto}
-            onClick={(e) => e.stopPropagation()}
+            disabled={enviando}
             onChange={(e) => setTexto(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') confirmarNueva(true);
-            }}
-            onBlur={(e) => {
-              // Al salir del campo se crea con lo escrito, como siempre; salvo
-              // si el foco se fue con Escape (lo maneja el contenedor).
-              if (contenedor.current?.contains(e.relatedTarget as Node | null)) return;
-              confirmarNueva();
-            }}
             aria-label="Título de la nueva tarea"
             placeholder="Nueva tarea…"
             maxLength={160}
-            className="tf-nodo-input w-56 rounded-lg border border-white/20 bg-slate-900 px-2.5 py-1.5 text-[11px] text-white shadow-xl outline-none focus:border-sky-400"
+            className="tf-nodo-input w-48 rounded-lg border border-white/20 bg-slate-900 px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-sky-400"
           />
-        </div>
+          <button
+            type="submit"
+            disabled={enviando || !texto.trim()}
+            className="rounded-lg bg-sky-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {enviando ? '…' : 'Crear'}
+          </button>
+        </form>
       )}
 
       {modo === 'para-alguien' && (
@@ -509,3 +549,5 @@ function SegmentosAvance({ total, hechas }: { total: number; hechas: number }) {
     </div>
   );
 }
+
+export default memo(NodoRaiz);

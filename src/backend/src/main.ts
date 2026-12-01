@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
@@ -26,21 +27,32 @@ async function bootstrap() {
   app.use(json({ limit: '1mb' }));
   app.use(urlencoded({ extended: true, limit: '1mb' }));
   app.use(cookieParser());
+  const umbralPeticionLentaMs = Math.max(
+    10,
+    Number(process.env.UMBRAL_PETICION_LENTA_MS ?? 250) || 250,
+  );
   app.use((req: Request, res: Response, next: NextFunction) => {
     const inicioNs = process.hrtime.bigint();
+    const encabezadoId = req.headers['x-request-id'];
+    const reqId =
+      (typeof encabezadoId === 'string' && encabezadoId.trim().slice(0, 64)) ||
+      randomUUID().slice(0, 8);
     const writeHeadOriginal = res.writeHead.bind(res);
     res.writeHead = ((...args: Parameters<Response['writeHead']>) => {
       if (!res.headersSent) {
         const durMs = Number(process.hrtime.bigint() - inicioNs) / 1_000_000;
         res.setHeader('Server-Timing', `app;dur=${durMs.toFixed(1)}`);
+        res.setHeader('X-Request-Id', reqId);
       }
       return writeHeadOriginal(...args);
     }) as Response['writeHead'];
 
     res.on('finish', () => {
       const durMs = Number(process.hrtime.bigint() - inicioNs) / 1_000_000;
-      if (durMs > 250) {
-        registro.warn(`Peticion lenta (${durMs.toFixed(1)} ms): ${req.method} ${req.originalUrl}`);
+      if (durMs > umbralPeticionLentaMs) {
+        registro.warn(
+          `[${reqId}] Peticion lenta (${durMs.toFixed(1)} ms): ${req.method} ${req.originalUrl}`,
+        );
       }
     });
     next();

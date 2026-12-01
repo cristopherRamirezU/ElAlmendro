@@ -1,4 +1,9 @@
+import { Position } from '@xyflow/react';
 import {
+  ALTO_NODO,
+  ANCHO_NODO,
+  aplicarPosicionesGuardadas,
+  calcularArbol,
   conLados,
   conPosicion,
   ladosGuardados,
@@ -6,6 +11,7 @@ import {
   posicionGuardada,
   validarCambioPadre,
 } from '@/lib/mapaMental';
+import { trazarArista, trazoConEsquinas } from '@/lib/rutasAristas';
 import type { NodoActividad } from '@/lib/tipos';
 
 function nodo(id: string, actividadPadreId: string | null = null): NodoActividad {
@@ -106,5 +112,54 @@ describe('Logica pura del mapa mental', () => {
     });
 
     expect(conLados({ ...a, ladosLinea: { horizontal: { salida: 'right' } } }, 'horizontal', null)).toBeNull();
+  });
+
+  it('aplicarPosicionesGuardadas evita que un nodo nuevo sin posicion se monte sobre un hermano movido manualmente', () => {
+    const movida = {
+      ...nodo('movida'),
+      orden: 1,
+      // Movida al carril inferior donde caeria la tarea nueva automatica
+      posicionNodo: { horizontal: { x: ANCHO_NODO + 50, y: 44 } },
+    };
+    const nueva = {
+      ...nodo('nueva'),
+      orden: 2,
+      posicionNodo: null,
+    };
+    const lista = [movida, nueva];
+    const arbol = calcularArbol(lista, true, new Set(), 'horizontal');
+    const finales = aplicarPosicionesGuardadas(arbol, lista, 'horizontal');
+    const pMovida = finales.get('movida')!;
+    const pNueva = finales.get('nueva')!;
+
+    const seMontan =
+      Math.abs(pMovida.x - pNueva.x) < ANCHO_NODO + 12 &&
+      Math.abs(pMovida.y - pNueva.y) < ALTO_NODO + 12;
+    expect(seMontan).toBe(false);
+  });
+
+  it('trazoConEsquinas y trazarArista toleran retrocesos sin generar NaN y rodean obstaculos', () => {
+    const backtrack = trazoConEsquinas([
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 0, y: 0 },
+    ]);
+    expect(backtrack).not.toContain('NaN');
+
+    const trazo = trazarArista({
+      inicio: { x: 220, y: 32 },
+      ladoInicio: Position.Right,
+      fin: { x: 600, y: 32 },
+      ladoFin: Position.Left,
+      origenId: 'a',
+      destinoId: 'b',
+      cajas: [
+        { id: 'a', x: 0, y: 0, ancho: 220, alto: 64 },
+        { id: 'medio', x: 300, y: 0, ancho: 220, alto: 64 },
+        { id: 'b', x: 600, y: 0, ancho: 220, alto: 64 },
+      ],
+    });
+    expect(trazo).not.toContain('NaN');
+    expect(trazo).toContain('Q');
   });
 });

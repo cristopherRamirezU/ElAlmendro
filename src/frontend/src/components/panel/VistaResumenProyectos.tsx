@@ -1,13 +1,16 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, FolderKanban, Plus, Sparkles } from 'lucide-react';
 import { ControlesUsuarioBarra } from '@/components/Marco';
 import BuscadorPanel from '@/components/panel/BuscadorPanel';
 import type { ProyectoItem } from '@/lib/api';
 import { colorConAlfa, colorTextoSobre, useColorPrimario } from '@/lib/color';
 import { useTemaFondo } from '@/lib/tema';
-import { proyectoCompletado } from './ConstelacionProyectos';
+
+function proyectoCompletado(p: ProyectoItem) {
+  return p.estado === 'CERRADO' || (p.totalTareas > 0 && p.tareasCompletadas >= p.totalTareas);
+}
 
 type FiltroResumen = 'todos' | 'proceso' | 'completados';
 
@@ -92,21 +95,44 @@ export default function VistaResumenProyectos({
     return { total, completados, enCurso, tareasTotales, tareasHechas, pctGlobal };
   }, [proyectos]);
 
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduceMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReduceMotion(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => {
+      mq.removeEventListener?.('change', onChange);
+      if (rafSpotRef.current !== null) cancelAnimationFrame(rafSpotRef.current);
+    };
+  }, []);
+
+  const rafSpotRef = useRef<number | null>(null);
   function moverSpotlight(e: React.MouseEvent<HTMLElement>, conTilt = false) {
     const el = e.currentTarget;
-    const r = el.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    const y = e.clientY - r.top;
-    el.style.setProperty('--mx', `${x}px`);
-    el.style.setProperty('--my', `${y}px`);
-    if (conTilt && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const rx = ((y / r.height) - 0.5) * -4.2;
-      const ry = ((x / r.width) - 0.5) * 4.2;
-      el.style.transform = `perspective(800px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-2px)`;
-    }
+    const cx = e.clientX;
+    const cy = e.clientY;
+    if (rafSpotRef.current !== null) cancelAnimationFrame(rafSpotRef.current);
+    rafSpotRef.current = requestAnimationFrame(() => {
+      rafSpotRef.current = null;
+      const r = el.getBoundingClientRect();
+      const x = cx - r.left;
+      const y = cy - r.top;
+      el.style.setProperty('--mx', `${x}px`);
+      el.style.setProperty('--my', `${y}px`);
+      if (conTilt && !reduceMotion) {
+        const rx = ((y / r.height) - 0.5) * -4.2;
+        const ry = ((x / r.width) - 0.5) * 4.2;
+        el.style.transform = `perspective(800px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-2px)`;
+      }
+    });
   }
 
   function limpiarSpotlight(e: React.MouseEvent<HTMLElement>) {
+    if (rafSpotRef.current !== null) {
+      cancelAnimationFrame(rafSpotRef.current);
+      rafSpotRef.current = null;
+    }
     e.currentTarget.style.transform = '';
   }
 
@@ -275,7 +301,7 @@ export default function VistaResumenProyectos({
                         return (
                           <div
                             key={idx}
-                            className={`h-2 rounded-full transition-all ${lleno ? 'tf-shimmer-cta' : ''}`}
+                            className="h-2 rounded-full transition-colors"
                             style={{
                               backgroundColor: lleno
                                 ? colorEstado(protagonista, colorPrimario)

@@ -4,8 +4,9 @@ import '@fontsource-variable/jetbrains-mono';
 import '@fontsource-variable/sora';
 import './globals.css';
 import { ProveedorTesoro } from '@/lib/tesoro';
+import { ProveedorConsultas } from '@/lib/queryClient';
 import { ProveedorToast } from '@/components/ui/Toast';
-import VentanaBolsa from '@/components/tesoro/VentanaBolsa';
+import VentanaBolsaDinamica from '@/components/tesoro/VentanaBolsaDinamica';
 
 export const metadata: Metadata = {
   title: 'TimeFlow',
@@ -43,14 +44,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="es-CL" suppressHydrationWarning>
       <body suppressHydrationWarning>
         <script dangerouslySetInnerHTML={{ __html: FILTRO_EXTENSIONES }} />
-        <ProveedorToast>
-          {/* El tesoro envuelve toda la aplicacion desde la raiz: asi la ventana
-              de la bolsa no se desmonta al navegar entre pantallas. */}
-          <ProveedorTesoro>
-            {children}
-            <VentanaBolsa />
-          </ProveedorTesoro>
-        </ProveedorToast>
+        <ProveedorConsultas>
+          <ProveedorToast>
+            {/* El tesoro envuelve toda la aplicacion desde la raiz: asi la ventana
+                de la bolsa no se desmonta al navegar entre pantallas. */}
+            <ProveedorTesoro>
+              {children}
+              <VentanaBolsaDinamica />
+            </ProveedorTesoro>
+          </ProveedorToast>
+        </ProveedorConsultas>
       </body>
     </html>
   );

@@ -27,7 +27,7 @@ export class FotosPerfilController {
       'Content-Type': tipo,
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'private, max-age=604800',
+      'Cache-Control': 'private, max-age=604800, immutable',
       // Helmet deja same-origin: en desarrollo la web (puerto 3000) y la API
       // (4000) son el mismo sitio pero no el mismo origen, y la imagen no cargaria.
       'Cross-Origin-Resource-Policy': 'same-site',

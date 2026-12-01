@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, History, Search, X } from 'lucide-react';
 import Marco from '@/components/Marco';
@@ -108,28 +108,38 @@ function ContenidoHistorial() {
   const puedeVer = useTienePermiso(PERMISOS.HISTORIAL_VER);
   const [tipoEntidad, setTipoEntidad] = useState('');
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
   const [pagina, setPagina] = useState(1);
   const [abiertas, setAbiertas] = useState<Record<string, boolean>>({});
   const [datos, setDatos] = useState<RespuestaHistorial | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setBusquedaDebounced(busqueda), 300);
+    return () => window.clearTimeout(id);
+  }, [busqueda]);
 
   const cargar = useCallback(async () => {
     if (!puedeVer) return;
+    const seq = ++seqRef.current;
     setCargando(true);
     setError(null);
     try {
       const params = new URLSearchParams({ pagina: String(pagina), limite: '25' });
       if (tipoEntidad) params.set('tipoEntidad', tipoEntidad);
-      if (busqueda.trim()) params.set('busqueda', busqueda.trim());
+      if (busquedaDebounced.trim()) params.set('busqueda', busquedaDebounced.trim());
       const res = await api.get<RespuestaHistorial>(`/historial?${params.toString()}`);
-      setDatos(res);
+      if (seq === seqRef.current) setDatos(res);
     } catch (e) {
-      setError(e instanceof ErrorApi ? e.message : 'No se pudo cargar el historial.');
+      if (seq === seqRef.current) {
+        setError(e instanceof ErrorApi ? e.message : 'No se pudo cargar el historial.');
+      }
     } finally {
-      setCargando(false);
+      if (seq === seqRef.current) setCargando(false);
     }
-  }, [puedeVer, pagina, tipoEntidad, busqueda]);
+  }, [puedeVer, pagina, tipoEntidad, busquedaDebounced]);
 
   useEffect(() => {
     cargar();

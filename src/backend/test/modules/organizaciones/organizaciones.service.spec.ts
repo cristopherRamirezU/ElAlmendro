@@ -97,4 +97,37 @@ describe('OrganizacionesService', () => {
       }),
     });
   });
+
+  it('soporta paginacion opcional en listar conservando arreglo plano por defecto', async () => {
+    const fila = {
+      id: 'org-1',
+      nombre: 'El Almendro',
+      slug: 'el-almendro',
+      rut: null,
+      plan: PlanSaaS.PRO,
+      maxUsuarios: 25,
+      maxProyectos: 15,
+      activo: true,
+      creadoEn: new Date(),
+      actualizadoEn: new Date(),
+      _count: { usuarios: 3, proyectos: 2 },
+    };
+
+    prisma.organizacion.findMany.mockResolvedValueOnce([fila] as never);
+    const plano = await servicio.listar();
+    expect(Array.isArray(plano)).toBe(true);
+
+    prisma.organizacion.findMany.mockResolvedValueOnce([fila] as never);
+    prisma.organizacion.count.mockResolvedValueOnce(30 as never);
+    const paginado = await servicio.listar('Almendro', true, { pagina: 2, limite: 10 });
+    expect(prisma.organizacion.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ skip: 10, take: 10 }),
+    );
+    expect(paginado).toMatchObject({
+      total: 30,
+      pagina: 2,
+      limite: 10,
+      totalPaginas: 3,
+    });
+  });
 });

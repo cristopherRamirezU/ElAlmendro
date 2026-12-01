@@ -15,22 +15,28 @@ import { useEffect, useState } from 'react';
  */
 const VERSION_COMPILADA = process.env.NEXT_PUBLIC_VERSION ?? '';
 const CADA_MS = 60_000;
+let ultimaRevisionMs = 0;
+let versionDetectadaNueva = false;
 
 export default function AvisoVersion() {
-  const [hayVersionNueva, setHayVersionNueva] = useState(false);
+  const [hayVersionNueva, setHayVersionNueva] = useState(versionDetectadaNueva);
 
   useEffect(() => {
     if (!VERSION_COMPILADA) return; // desarrollo: no hay nada que comparar
     let vigente = true;
 
-    async function revisar() {
+    async function revisar(forzar = false) {
       if (document.visibilityState !== 'visible') return;
+      const ahora = Date.now();
+      if (!forzar && ahora - ultimaRevisionMs < CADA_MS) return;
+      ultimaRevisionMs = ahora;
       try {
         const res = await fetch('/version.json', { cache: 'no-store' });
         if (!res.ok) return;
         const { version } = (await res.json()) as { version?: string };
-        if (vigente && version && version !== VERSION_COMPILADA) {
-          setHayVersionNueva(true);
+        if (version && version !== VERSION_COMPILADA) {
+          versionDetectadaNueva = true;
+          if (vigente) setHayVersionNueva(true);
         }
       } catch {
         /* sin red o servidor reiniciandose: se reintenta en la proxima vuelta */
@@ -38,12 +44,13 @@ export default function AvisoVersion() {
     }
 
     void revisar();
-    const id = setInterval(revisar, CADA_MS);
-    document.addEventListener('visibilitychange', revisar);
+    const id = setInterval(() => void revisar(true), CADA_MS);
+    const alVisible = () => void revisar();
+    document.addEventListener('visibilitychange', alVisible);
     return () => {
       vigente = false;
       clearInterval(id);
-      document.removeEventListener('visibilitychange', revisar);
+      document.removeEventListener('visibilitychange', alVisible);
     };
   }, []);
 

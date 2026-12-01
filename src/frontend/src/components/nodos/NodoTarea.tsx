@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { AlertCircle, CheckCircle2, Circle, Lock, PlayCircle, XCircle } from 'lucide-react';
 import { ALTO_NODO, ANCHO_NODO, type Orientacion } from '@/lib/mapaMental';
@@ -63,7 +63,7 @@ export interface DatosNodoTarea {
  * responsable; la profundidad la llevan las aristas y las manillas. El boton
  * circular del borde despliega o repliega sus hijas — parte colapsado.
  */
-export default function NodoTarea({ id, data }: NodeProps) {
+function NodoTarea({ id, data }: NodeProps) {
   const d = data as DatosNodoTarea;
   // Mientras brota en la entrada la burbuja esta corrida y achicada: al
   // terminar, React Flow vuelve a medir sus manillas.
@@ -75,8 +75,19 @@ export default function NodoTarea({ id, data }: NodeProps) {
   const entrando = d.retrasoEntrada !== undefined;
   const [agregando, setAgregando] = useState(false);
   const [texto, setTexto] = useState('');
+  const campoResuelto = useRef(false);
+
+  useEffect(() => {
+    if (d.editando && agregando) {
+      campoResuelto.current = true;
+      setTexto('');
+      setAgregando(false);
+    }
+  }, [d.editando, agregando]);
 
   function confirmar() {
+    if (campoResuelto.current) return;
+    campoResuelto.current = true;
     const limpio = texto.trim();
     if (limpio && d.onAgregarHija) d.onAgregarHija(limpio);
     setTexto('');
@@ -208,6 +219,7 @@ export default function NodoTarea({ id, data }: NodeProps) {
           onKeyDown={(e) => {
             if (e.key === 'Enter') confirmar();
             if (e.key === 'Escape') {
+              campoResuelto.current = true;
               setTexto('');
               setAgregando(false);
             }
@@ -222,6 +234,7 @@ export default function NodoTarea({ id, data }: NodeProps) {
           <button
             onClick={(e) => {
               e.stopPropagation();
+              campoResuelto.current = false;
               setAgregando(true);
             }}
             title="Agregar tarea hija"
@@ -234,3 +247,5 @@ export default function NodoTarea({ id, data }: NodeProps) {
     </div>
   );
 }
+
+export default memo(NodoTarea);

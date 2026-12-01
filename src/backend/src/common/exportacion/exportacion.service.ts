@@ -185,58 +185,6 @@ export class ExportacionService {
     }
   }
 
-  /**
-   * Barras horizontales dibujadas con rectangulos nativos, replicando la
-   * geometria del grafico que la interfaz muestra en pantalla.
-   */
-  graficoBarrasPdf(
-    pdf: PDFKit.PDFDocument,
-    titulo: string,
-    datos: { etiqueta: string; valor: number }[],
-  ): void {
-    if (datos.length === 0) return;
-
-    pdf.fontSize(12).font('Helvetica-Bold').text(titulo);
-    pdf.moveDown(0.5).font('Helvetica');
-
-    const izquierda = pdf.page.margins.left;
-    const util =
-      pdf.page.width - pdf.page.margins.left - pdf.page.margins.right;
-    const anchoEtiqueta = util * 0.3;
-    const anchoBarra = util * 0.6;
-    const maximo = Math.max(...datos.map((d) => d.valor)) || 1;
-
-    for (const d of datos) {
-      if (pdf.y + 18 > pdf.page.height - pdf.page.margins.bottom) pdf.addPage();
-
-      const y = pdf.y;
-      pdf
-        .fontSize(9)
-        .text(d.etiqueta, izquierda, y, {
-          width: anchoEtiqueta - 6,
-          ellipsis: true,
-          lineBreak: false,
-        });
-
-      const largo = Math.max(1, (d.valor / maximo) * anchoBarra);
-      pdf
-        .rect(izquierda + anchoEtiqueta, y - 1, largo, 10)
-        .fillColor('#0ea5e9')
-        .fill();
-
-      pdf
-        .fillColor('#000')
-        .text(
-          this.aTexto(d.valor, 'duracion'),
-          izquierda + anchoEtiqueta + largo + 6,
-          y,
-          { lineBreak: false },
-        );
-
-      pdf.y = y + 16;
-    }
-  }
-
   // -------------------------------------------------------------- privados
 
   /** Comillado RFC 4180. */

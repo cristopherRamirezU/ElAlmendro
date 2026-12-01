@@ -5,7 +5,8 @@ import { Palette } from 'lucide-react';
 import { ControlesUsuarioBarra } from '@/components/Marco';
 import BuscadorPanel from '@/components/panel/BuscadorPanel';
 import { api, MiembroProyecto, ProyectoItem } from '@/lib/api';
-import { precargarDatos } from '@/lib/cacheDatos';
+import { queryClient } from '@/lib/queryClient';
+import { queryKeys } from '@/lib/queryKeys';
 import { useColorPrimario } from '@/lib/color';
 import { fuenteEscena } from '@/lib/fuentes';
 import { useTemaFondo } from '@/lib/tema';
@@ -279,19 +280,21 @@ export default function ConstelacionProyectos({
   useEffect(() => {
     if (!enfocado) return;
     const timer = window.setTimeout(() => {
-      void precargarDatos(
-        `nodos:${enfocado}`,
-        async () => {
-          const [arbol, miembros] = await Promise.all([
-            api.get<{ actividades: NodoActividad[]; derivaciones: Derivacion[] }>(
-              `/nodos?proyectoId=${enfocado}`,
-            ),
-            api.get<MiembroProyecto[]>(`/proyectos/${enfocado}/miembros`).catch(() => [] as MiembroProyecto[]),
-          ]);
-          return { ...arbol, miembros };
-        },
-        15_000,
-      );
+      void queryClient
+        .prefetchQuery({
+          queryKey: queryKeys.nodos(enfocado),
+          staleTime: 15_000,
+          queryFn: async () => {
+            const [arbol, miembros] = await Promise.all([
+              api.get<{ actividades: NodoActividad[]; derivaciones: Derivacion[] }>(
+                `/nodos?proyectoId=${enfocado}`,
+              ),
+              api.get<MiembroProyecto[]>(`/proyectos/${enfocado}/miembros`).catch(() => [] as MiembroProyecto[]),
+            ]);
+            return { ...arbol, miembros };
+          },
+        })
+        .catch(() => undefined);
     }, 180);
     return () => window.clearTimeout(timer);
   }, [enfocado]);

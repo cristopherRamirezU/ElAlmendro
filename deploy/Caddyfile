@@ -10,7 +10,7 @@ www.timeflows.site {
 }
 
 timeflows.site {
-	encode gzip zstd
+	encode zstd gzip
 
 	header {
 		X-Content-Type-Options nosniff

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Marco from '@/components/Marco';
 import Selector from '@/components/ui/Selector';
@@ -13,6 +13,7 @@ import {
   ErrorApi,
   OrganizacionItem,
   MetricasSaaS,
+  Paginado,
   PlanSaaS,
   CrearOrganizacionPayload,
   ActualizarOrganizacionPayload,
@@ -44,9 +45,22 @@ function ContenidoSaasAdmin() {
   const [error, setError] = useState<string | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
 
-  // Filtros
+  // Filtros y paginacion
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
   const [filtroActivo, setFiltroActivo] = useState<'todos' | 'activos' | 'inactivos'>('todos');
+  const [pagina, setPagina] = useState(1);
+  const [totalOrgs, setTotalOrgs] = useState(0);
+  const [totalPaginas, setTotalPaginas] = useState(1);
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setBusquedaDebounced(busqueda);
+      setPagina(1);
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [busqueda]);
 
   // Modales
   const [modalCrear, setModalCrear] = useState(false);
@@ -56,27 +70,35 @@ function ContenidoSaasAdmin() {
   const { toast } = useToast();
 
   const cargarDatos = useCallback(async () => {
+    const seq = ++seqRef.current;
     setCargando(true);
     setError(null);
     try {
       const q = new URLSearchParams();
-      if (busqueda.trim()) q.set('buscar', busqueda.trim());
+      q.set('pagina', String(pagina));
+      q.set('limite', '25');
+      if (busquedaDebounced.trim()) q.set('buscar', busquedaDebounced.trim());
       if (filtroActivo === 'activos') q.set('activo', 'true');
       if (filtroActivo === 'inactivos') q.set('activo', 'false');
 
-      const rutaListar = `/organizaciones${q.toString() ? `?${q.toString()}` : ''}`;
-      const [met, orgs] = await Promise.all([
+      const rutaListar = `/organizaciones?${q.toString()}`;
+      const [met, resOrgs] = await Promise.all([
         api.get<MetricasSaaS>('/organizaciones/metricas'),
-        api.get<OrganizacionItem[]>(rutaListar),
+        api.get<Paginado<OrganizacionItem>>(rutaListar),
       ]);
+      if (seq !== seqRef.current) return;
       setMetricas(met);
-      setOrganizaciones(orgs);
+      setOrganizaciones(resOrgs.items);
+      setTotalOrgs(resOrgs.total);
+      setTotalPaginas(resOrgs.totalPaginas);
     } catch (err) {
-      setError(err instanceof ErrorApi ? err.message : 'Error al cargar datos del SaaS.');
+      if (seq === seqRef.current) {
+        setError(err instanceof ErrorApi ? err.message : 'Error al cargar datos del SaaS.');
+      }
     } finally {
-      setCargando(false);
+      if (seq === seqRef.current) setCargando(false);
     }
-  }, [busqueda, filtroActivo]);
+  }, [busquedaDebounced, filtroActivo, pagina]);
 
   useEffect(() => {
     if (!puedeVer) {
@@ -108,7 +130,9 @@ function ContenidoSaasAdmin() {
 
   function manejarBuscar(e: React.FormEvent) {
     e.preventDefault();
-    cargarDatos();
+    setPagina(1);
+    setBusquedaDebounced(busqueda);
+    if (busqueda === busquedaDebounced && pagina === 1) void cargarDatos();
   }
 
   async function confirmarAlternarEstado() {
@@ -182,7 +206,7 @@ function ContenidoSaasAdmin() {
         {/* Tarjetas Métricas */}
         {metricas && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-white/10 bg-slate-900 p-5 backdrop-blur-xl">
+            <div className="rounded-2xl border border-white/10 bg-slate-900 p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Total Organizaciones</p>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-3xl font-extrabold text-white">{metricas.totalOrganizaciones}</span>
@@ -198,7 +222,7 @@ function ContenidoSaasAdmin() {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-slate-900 p-5 backdrop-blur-xl">
+            <div className="rounded-2xl border border-white/10 bg-slate-900 p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Usuarios en la Plataforma</p>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-3xl font-extrabold text-sky-400">{metricas.totalUsuarios}</span>
@@ -207,7 +231,7 @@ function ContenidoSaasAdmin() {
               <p className="mt-3 text-xs text-slate-400">Excluye cuentas Super Admin</p>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-slate-900 p-5 backdrop-blur-xl">
+            <div className="rounded-2xl border border-white/10 bg-slate-900 p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Proyectos Activos</p>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-3xl font-extrabold text-indigo-400">{metricas.totalProyectos}</span>
@@ -216,7 +240,7 @@ function ContenidoSaasAdmin() {
               <p className="mt-3 text-xs text-slate-400">Distribuidos entre clientes</p>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-slate-900 p-5 backdrop-blur-xl">
+            <div className="rounded-2xl border border-white/10 bg-slate-900 p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Distribución de Planes</p>
               <div className="mt-2 space-y-1">
                 <div className="flex justify-between text-xs">
@@ -257,7 +281,10 @@ function ContenidoSaasAdmin() {
               {(['todos', 'activos', 'inactivos'] as const).map((f) => (
                 <button
                   key={f}
-                  onClick={() => setFiltroActivo(f)}
+                  onClick={() => {
+                    setFiltroActivo(f);
+                    setPagina(1);
+                  }}
                   className={`rounded-lg px-3 py-1 text-xs capitalize transition ${
                     filtroActivo === f
                       ? 'bg-sky-500/20 font-semibold text-sky-300'
@@ -411,6 +438,31 @@ function ContenidoSaasAdmin() {
                 )}
               </tbody>
             </table>
+            {totalPaginas > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tf-borde)] px-5 py-3 text-xs text-[var(--tf-texto-tenue)]">
+                <span>
+                  {totalOrgs} organización(es) · Página {pagina} de {totalPaginas}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={pagina <= 1}
+                    onClick={() => setPagina((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-[var(--tf-borde)] bg-[var(--tf-superficie)] px-3 py-1.5 font-medium text-[var(--tf-texto)] transition hover:bg-[var(--tf-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Anterior
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pagina >= totalPaginas}
+                    onClick={() => setPagina((p) => Math.min(totalPaginas, p + 1))}
+                    className="rounded-lg border border-[var(--tf-borde)] bg-[var(--tf-superficie)] px-3 py-1.5 font-medium text-[var(--tf-texto)] transition hover:bg-[var(--tf-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Siguiente
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           )}
         </div>

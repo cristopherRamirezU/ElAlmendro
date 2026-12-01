@@ -74,7 +74,6 @@ function Calendario() {
   const mes = useMemo(() => rangoDelMes(ancla), [ancla]);
   const semana = useMemo(() => rangoDeSemana(ancla.toFormat('yyyy-MM-dd')), [ancla]);
 
-  const [equipo, setEquipo] = useState<TrabajadorRef[]>([]);
   const [resumen, setResumen] = useState<Resumen | null>(null);
   const [semanal, setSemanal] = useState<Detalle | null>(null);
   const [detalle, setDetalle] = useState<DiaDetalle | null>(null);
@@ -116,15 +115,6 @@ function Calendario() {
   );
 
   const filtro = trabajador ? `&trabajadorId=${trabajador}` : '';
-
-  // El selector solo tiene sentido con la nomina completa, asi que se pide una
-  // vez y sin el filtro aplicado.
-  useEffect(() => {
-    api
-      .get<TrabajadorRef[]>('/usuarios/trabajadores')
-      .then(setEquipo)
-      .catch(() => setEquipo([]));
-  }, []);
 
   useEffect(() => {
     let vigente = true;
@@ -203,7 +193,6 @@ function Calendario() {
       acciones={
         <div className="flex flex-wrap items-center gap-2">
           <SelectorTrabajador
-            equipo={equipo}
             valor={trabajador}
             onCambio={(id) => navegar({ trabajador: id })}
           />
@@ -380,16 +369,33 @@ function Calendario() {
  * Ocultarlo no protege nada: el alcance real lo impone la API.
  */
 function SelectorTrabajador({
-  equipo,
   valor,
   onCambio,
 }: {
-  equipo: TrabajadorRef[];
   valor: string | null;
   onCambio: (id: string | null) => void;
 }) {
   const usuario = useSesion();
-  if (!esAdministrador(usuario) || equipo.length < 2) return null;
+  const puedeVerEquipo = esAdministrador(usuario);
+  const [equipo, setEquipo] = useState<TrabajadorRef[]>([]);
+
+  useEffect(() => {
+    if (!puedeVerEquipo) return;
+    let vigente = true;
+    api
+      .get<TrabajadorRef[]>('/usuarios/trabajadores')
+      .then((lista) => {
+        if (vigente) setEquipo(lista);
+      })
+      .catch(() => {
+        if (vigente) setEquipo([]);
+      });
+    return () => {
+      vigente = false;
+    };
+  }, [puedeVerEquipo]);
+
+  if (!puedeVerEquipo || equipo.length < 2) return null;
 
   return (
     <Selector

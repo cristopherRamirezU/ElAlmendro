@@ -57,14 +57,20 @@ export class UsuariosController {
     @Query('rol') rol?: Rol,
     @Query('activo') activo?: string,
     @Query('q') busqueda?: string,
+    @Query('pagina') pagina?: string,
+    @Query('limite') limite?: string,
   ) {
     const esActivo =
       activo === 'true' ? true : activo === 'false' ? false : undefined;
+    const paginaNum = pagina !== undefined ? Number(pagina) : undefined;
+    const limiteNum = limite !== undefined ? Number(limite) : undefined;
 
     return this.usuarios.listarTodos(u, {
       rol,
       activo: esActivo,
       busqueda,
+      pagina: paginaNum !== undefined && Number.isFinite(paginaNum) ? paginaNum : undefined,
+      limite: limiteNum !== undefined && Number.isFinite(limiteNum) ? limiteNum : undefined,
     });
   }
 

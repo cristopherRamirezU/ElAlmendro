@@ -92,16 +92,6 @@ export class AudioComentarioService {
     @Optional() private readonly notificaciones?: NotificacionesService,
   ) {}
 
-  /** Lista de la tarea, de la mas antigua a la mas nueva, con lo que cada quien puede hacer. */
-  async listar(actividadId: string, u: UsuarioActual) {
-    const audios = await this.prisma.audioComentario.findMany({
-      where: { actividadId },
-      orderBy: { creadoEn: 'asc' },
-      select: SELECCION,
-    });
-    return audios.map((a) => ({ ...a, puedeEliminar: puedeEliminarAudio(u, a.autor.id) }));
-  }
-
   async subir(id: string, u: UsuarioActual, archivo: Express.Multer.File | undefined, segundosCrudos?: string) {
     const tarea = await this.tarea(id, u);
     if (!puedeGrabarAudio(u, tarea)) {

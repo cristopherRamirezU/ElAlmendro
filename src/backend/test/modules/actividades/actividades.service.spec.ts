@@ -114,10 +114,11 @@ describe('ActividadesService', () => {
     });
 
     it('rechaza un ciclo indirecto: A -> B -> C, colgar A de C', async () => {
-      // Caminando hacia arriba desde C: C -> B -> A, y A es la propia tarea.
-      prisma.actividad.findUnique
-        .mockResolvedValueOnce({ actividadPadreId: 'B' } as never)
-        .mockResolvedValueOnce({ actividadPadreId: 'A' } as never);
+      prisma.actividad.findMany.mockResolvedValueOnce([
+        { id: 'A', actividadPadreId: null },
+        { id: 'B', actividadPadreId: 'A' },
+        { id: 'C', actividadPadreId: 'B' },
+      ] as never);
 
       await expect(
         servicio.actualizarPadre('A', ACTOR, { actividadPadreId: 'C' }),
@@ -126,51 +127,70 @@ describe('ActividadesService', () => {
       expect(prisma.actividad.update).not.toHaveBeenCalled();
     });
 
-    it('acepta un padre valido y deja de recorrer al llegar a la raiz', async () => {
-      prisma.actividad.findUnique.mockResolvedValue({
-        actividadPadreId: null,
-      } as never);
+    it('acepta un padre valido, limpia posicionNodo/ladosLinea y reasigna orden', async () => {
+      prisma.actividad.findMany.mockResolvedValueOnce([
+        { id: 'A', actividadPadreId: null },
+        { id: 'B', actividadPadreId: null },
+      ] as never);
+      prisma.actividad.findFirst.mockResolvedValueOnce({ orden: 2 } as never);
 
       await servicio.actualizarPadre('A', ACTOR, { actividadPadreId: 'B' });
 
       expect(prisma.actividad.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'A' },
-          data: { actividadPadreId: 'B' },
+          data: {
+            actividadPadreId: 'B',
+            orden: 3,
+            posicionNodo: Prisma.DbNull,
+            ladosLinea: Prisma.DbNull,
+          },
         }),
       );
     });
 
-    it('con padre null la vuelve raiz sin validar nada', async () => {
+    it('con padre null la vuelve raiz sin consultar arbol y limpia posicion/lados', async () => {
       prisma.actividad.findFirst.mockReset();
-      prisma.actividad.findFirst.mockResolvedValueOnce(ACTIVIDAD as never);
+      prisma.actividad.findFirst
+        .mockResolvedValueOnce(ACTIVIDAD as never)
+        .mockResolvedValueOnce(null as never);
 
       await servicio.actualizarPadre('A', ACTOR, { actividadPadreId: null });
 
-      expect(prisma.actividad.findUnique).not.toHaveBeenCalled();
+      expect(prisma.actividad.findMany).not.toHaveBeenCalled();
       expect(prisma.actividad.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: { actividadPadreId: null } }),
+        expect.objectContaining({
+          data: {
+            actividadPadreId: null,
+            orden: 0,
+            posicionNodo: Prisma.DbNull,
+            ladosLinea: Prisma.DbNull,
+          },
+        }),
       );
     });
 
-    it('DOCUMENTA EL LIMITE: la busqueda de ciclos corta a los 200 saltos', async () => {
-      // Cadena mas profunda que el tope: el recorrido se agota sin encontrar
-      // la tarea y el cambio se ACEPTA. Si algun dia eso se considera un
-      // agujero, este test es el que cae al corregirlo.
-      prisma.actividad.findUnique.mockResolvedValue({
-        actividadPadreId: 'otro-mas-arriba',
-      } as never);
+    it('detecta ciclos profundos mas alla de 200 saltos en una sola lectura', async () => {
+      const nodos = Array.from({ length: 205 }, (_, i) => ({
+        id: i === 0 ? 'A' : `n-${i}`,
+        actividadPadreId: i === 0 ? null : i === 1 ? 'A' : `n-${i - 1}`,
+      }));
+      prisma.actividad.findMany.mockResolvedValueOnce(nodos as never);
 
-      await servicio.actualizarPadre('A', ACTOR, { actividadPadreId: 'B' });
-
-      expect(prisma.actividad.findUnique).toHaveBeenCalledTimes(200);
-      expect(prisma.actividad.update).toHaveBeenCalled();
+      await expect(
+        servicio.actualizarPadre('A', ACTOR, { actividadPadreId: 'n-204' }),
+      ).rejects.toThrow(/formaria un ciclo/i);
+      expect(prisma.actividad.findMany).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('crear', () => {
     it('deja la tarea nueva al final de sus hermanas', async () => {
-      prisma.proyecto.findFirst.mockResolvedValue({ id: 'p1' } as never);
+      prisma.proyecto.findFirst.mockResolvedValue({
+        id: 'p1',
+        organizacionId: 'org-1',
+        propietarioId: USUARIO,
+      } as never);
       prisma.actividad.findFirst
         .mockResolvedValueOnce({ id: 'padre' } as never) // el padre existe
         .mockResolvedValueOnce({ orden: 4 } as never); // ultima hermana
@@ -187,7 +207,11 @@ describe('ActividadesService', () => {
     });
 
     it('la primera hija parte en orden 0', async () => {
-      prisma.proyecto.findFirst.mockResolvedValue({ id: 'p1' } as never);
+      prisma.proyecto.findFirst.mockResolvedValue({
+        id: 'p1',
+        organizacionId: 'org-1',
+        propietarioId: USUARIO,
+      } as never);
       prisma.actividad.findFirst.mockResolvedValueOnce(null as never);
 
       await servicio.crear(ACTOR, { proyectoId: 'p1', titulo: 'Primera' });
@@ -197,11 +221,46 @@ describe('ActividadesService', () => {
       );
     });
 
+    it('rechaza a un trabajador que no pertenece al proyecto', async () => {
+      prisma.proyecto.findFirst.mockResolvedValue({
+        id: 'p1',
+        organizacionId: 'org-1',
+        propietarioId: 'otro',
+        miembros: [],
+      } as never);
+      prisma.actividad.findFirst.mockResolvedValueOnce(null as never);
+
+      await expect(
+        servicio.crear(ACTOR, { proyectoId: 'p1', titulo: 'Ajena' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('permite a SUPER_ADMIN crear tarea tomando organizacionId del proyecto', async () => {
+      const sa = { ...ACTOR, id: 'sa-1', rol: 'SUPER_ADMIN', organizacionId: null } as UsuarioActual;
+      prisma.proyecto.findFirst.mockResolvedValue({
+        id: 'p1',
+        organizacionId: 'org-9',
+        propietarioId: 'admin-9',
+      } as never);
+      prisma.actividad.findFirst.mockResolvedValueOnce(null as never);
+
+      await servicio.crear(sa, { proyectoId: 'p1', titulo: 'Desde SuperAdmin' });
+
+      expect(prisma.actividad.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ proyectoId: 'p1', creadoPorId: 'sa-1' }) }),
+      );
+    });
+
     describe('tarea para alguien (responsableId)', () => {
       const GESTOR = { ...ACTOR, id: 'sup-1', permisos: ['actividades:gestionar'] } as UsuarioActual;
 
       beforeEach(() => {
-        prisma.proyecto.findFirst.mockResolvedValue({ id: 'p1' } as never);
+        prisma.proyecto.findFirst.mockResolvedValue({
+          id: 'p1',
+          organizacionId: 'org-1',
+          propietarioId: 'sup-1',
+          miembros: [{ usuarioId: USUARIO }],
+        } as never);
         prisma.actividad.findFirst.mockResolvedValueOnce(null as never);
       });
 
@@ -269,7 +328,11 @@ describe('ActividadesService', () => {
     });
 
     it('anota a quien la crea, que ademas queda como responsable', async () => {
-      prisma.proyecto.findFirst.mockResolvedValue({ id: 'p1' } as never);
+      prisma.proyecto.findFirst.mockResolvedValue({
+        id: 'p1',
+        organizacionId: 'org-1',
+        propietarioId: USUARIO,
+      } as never);
       prisma.actividad.findFirst.mockResolvedValueOnce(null as never);
 
       await servicio.crear(ACTOR, { proyectoId: 'p1', titulo: 'Mia' });

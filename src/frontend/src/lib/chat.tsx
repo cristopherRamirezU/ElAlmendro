@@ -31,6 +31,15 @@ export function useChat(): EstadoChat {
   return useContext(ContextoChat);
 }
 
+const TTL_CACHE_NO_LEIDOS_MS = 30_000;
+let cacheNoLeidos: { total: number; en: number } | null = null;
+let noLeidosEnVuelo: Promise<number | null> | null = null;
+
+export function limpiarCacheChat() {
+  cacheNoLeidos = null;
+  noLeidosEnVuelo = null;
+}
+
 /**
  * Mantiene la presencia del equipo y el contador de no leidos para toda la
  * aplicacion (el menu lateral muestra la insignia en cualquier pantalla).
@@ -44,29 +53,42 @@ export function ProveedorChat({
   children: React.ReactNode;
 }) {
   const enLinea = useSyncExternalStore(suscribirPresencia, leerPresencia, leerPresenciaServidor);
-  const [noLeidos, setNoLeidos] = useState(0);
+  const [noLeidos, setNoLeidos] = useState(() => cacheNoLeidos?.total ?? 0);
   const [conectado, setConectado] = useState(false);
   const [socket, setSocket] = useState<Socket | null>(null);
 
-  const refrescarNoLeidos = useCallback(() => {
-    api
-      .get<{ total: number }>('/chat/no-leidos')
-      .then((r) => setNoLeidos(r.total))
-      .catch(() => {
-        /* sin permiso de chat o sin red: la insignia simplemente no cambia */
-      });
+  const refrescarNoLeidos = useCallback((forzar = true) => {
+    if (!forzar && cacheNoLeidos && Date.now() - cacheNoLeidos.en < TTL_CACHE_NO_LEIDOS_MS) {
+      setNoLeidos(cacheNoLeidos.total);
+      return;
+    }
+    if (!noLeidosEnVuelo) {
+      noLeidosEnVuelo = api
+        .get<{ total: number }>('/chat/no-leidos')
+        .then((r) => {
+          cacheNoLeidos = { total: r.total, en: Date.now() };
+          return r.total;
+        })
+        .catch(() => null)
+        .finally(() => {
+          noLeidosEnVuelo = null;
+        });
+    }
+    void noLeidosEnVuelo.then((total) => {
+      if (total !== null) setNoLeidos(total);
+    });
   }, []);
 
   useEffect(() => {
     const s = socketChat();
     setSocket(s);
     setConectado(s.connected);
-    refrescarNoLeidos();
+    refrescarNoLeidos(false);
 
     const alConectar = () => setConectado(true);
     const alDesconectar = () => setConectado(false);
     const alMensaje = (m: MensajeChat) => {
-      if (m.receptorId === usuarioId) refrescarNoLeidos();
+      if (m.receptorId === usuarioId) refrescarNoLeidos(true);
     };
 
     s.on('connect', alConectar);

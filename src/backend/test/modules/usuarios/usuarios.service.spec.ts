@@ -531,4 +531,32 @@ describe('UsuariosService', () => {
       ]);
     });
   });
+
+  describe('listarTodos', () => {
+    it('mantiene arreglo plano cuando no se pide paginacion', async () => {
+      prisma.usuario.findMany.mockResolvedValueOnce([usuario({ permisosExtra: [] })] as never);
+
+      const res = await servicio.listarTodos(ADMIN);
+
+      expect(Array.isArray(res)).toBe(true);
+      expect(prisma.usuario.count).not.toHaveBeenCalled();
+    });
+
+    it('devuelve estructura paginada cuando se indica pagina o limite', async () => {
+      prisma.usuario.findMany.mockResolvedValueOnce([usuario({ permisosExtra: [] })] as never);
+      prisma.usuario.count.mockResolvedValueOnce(52 as never);
+
+      const res = await servicio.listarTodos(ADMIN, { pagina: 2, limite: 25 });
+
+      expect(prisma.usuario.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 25, take: 25 }),
+      );
+      expect(res).toMatchObject({
+        total: 52,
+        pagina: 2,
+        limite: 25,
+        totalPaginas: 3,
+      });
+    });
+  });
 });

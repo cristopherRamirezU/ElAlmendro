@@ -25,23 +25,22 @@ export function estiloFondoMapa(fondo: FondoMapa): React.CSSProperties {
 export function DecoracionFondo({ fondo }: { fondo: FondoMapa }) {
   if (fondo === 'claro-bruma') {
     const manchas = [
-      { color: '#38bdf8', tamano: 440, left: '-8%', top: '48%', opacidad: 0.2 },
-      { color: '#34d399', tamano: 360, left: '36%', top: '-28%', opacidad: 0.16 },
-      { color: '#a78bfa', tamano: 340, left: '74%', top: '46%', opacidad: 0.13 },
+      { color: 'rgba(56, 189, 248, 0.22)', tamano: 640, left: '-14%', top: '34%' },
+      { color: 'rgba(52, 211, 153, 0.18)', tamano: 560, left: '30%', top: '-38%' },
+      { color: 'rgba(167, 139, 250, 0.15)', tamano: 540, left: '68%', top: '32%' },
     ];
     return (
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         {manchas.map((m) => (
           <div
             key={m.color}
-            className="absolute rounded-full blur-[100px]"
+            className="absolute rounded-full"
             style={{
               width: m.tamano,
               height: m.tamano,
               left: m.left,
               top: m.top,
-              background: m.color,
-              opacity: m.opacidad,
+              background: `radial-gradient(circle, ${m.color}, transparent 70%)`,
             }}
           />
         ))}
@@ -50,17 +49,23 @@ export function DecoracionFondo({ fondo }: { fondo: FondoMapa }) {
   }
   if (fondo === 'aurora') {
     const manchas = [
-      { color: '#7c3aed', tamano: 420, left: '-8%', top: '55%' },
-      { color: '#0ea5e9', tamano: 380, left: '38%', top: '-30%' },
-      { color: '#10b981', tamano: 320, left: '78%', top: '50%' },
+      { color: 'rgba(124, 58, 237, 0.28)', tamano: 620, left: '-14%', top: '40%' },
+      { color: 'rgba(14, 165, 233, 0.26)', tamano: 560, left: '32%', top: '-40%' },
+      { color: 'rgba(16, 185, 129, 0.24)', tamano: 500, left: '72%', top: '36%' },
     ];
     return (
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         {manchas.map((m) => (
           <div
             key={m.color}
-            className="absolute rounded-full opacity-[0.28] blur-[90px]"
-            style={{ width: m.tamano, height: m.tamano, left: m.left, top: m.top, background: m.color }}
+            className="absolute rounded-full"
+            style={{
+              width: m.tamano,
+              height: m.tamano,
+              left: m.left,
+              top: m.top,
+              background: `radial-gradient(circle, ${m.color}, transparent 70%)`,
+            }}
           />
         ))}
       </div>

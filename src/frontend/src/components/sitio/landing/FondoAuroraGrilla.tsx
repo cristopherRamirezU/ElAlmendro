@@ -99,9 +99,14 @@ export default function FondoAuroraGrilla() {
         detenerBucle();
         return;
       }
-      dibujarCuadro(ts / 1000);
+      // Limita la grilla decorativa a ~30 fps para dejar margen libre a la UI.
+      if (ts - ultimoCuadro >= 33) {
+        ultimoCuadro = ts;
+        dibujarCuadro(ts / 1000);
+      }
       rafId = requestAnimationFrame(animar);
     };
+    let ultimoCuadro = 0;
 
     const reiniciar = () => {
       detenerBucle();
@@ -137,16 +142,16 @@ export default function FondoAuroraGrilla() {
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#040814]">
       {/* Velos orgánicos de aurora (clases reales de globals.css) */}
       <div
-        className="tf-velo-a absolute -left-[10%] -top-[18%] h-[54vw] max-h-[760px] w-[54vw] max-w-[760px] rounded-full opacity-[0.28] blur-[96px]"
-        style={{ background: 'radial-gradient(circle, rgba(56, 189, 248, 0.72), transparent 68%)' }}
+        className="tf-velo-a absolute -left-[10%] -top-[18%] h-[54vw] max-h-[760px] w-[54vw] max-w-[760px] rounded-full opacity-[0.30]"
+        style={{ background: 'radial-gradient(circle, rgba(56, 189, 248, 0.55), transparent 68%)' }}
       />
       <div
-        className="tf-velo-b absolute -right-[10%] top-[6%] h-[48vw] max-h-[680px] w-[48vw] max-w-[680px] rounded-full opacity-[0.26] blur-[96px]"
-        style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.65), transparent 68%)' }}
+        className="tf-velo-b absolute -right-[10%] top-[6%] h-[48vw] max-h-[680px] w-[48vw] max-w-[680px] rounded-full opacity-[0.28]"
+        style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.50), transparent 68%)' }}
       />
       <div
-        className="tf-velo-c absolute -bottom-[14%] left-[26%] h-[42vw] max-h-[580px] w-[42vw] max-w-[580px] rounded-full opacity-[0.20] blur-[96px]"
-        style={{ background: 'radial-gradient(circle, rgba(52, 211, 153, 0.42), transparent 70%)' }}
+        className="tf-velo-c absolute -bottom-[14%] left-[26%] h-[42vw] max-h-[580px] w-[42vw] max-w-[580px] rounded-full opacity-[0.22]"
+        style={{ background: 'radial-gradient(circle, rgba(52, 211, 153, 0.36), transparent 70%)' }}
       />
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
     </div>

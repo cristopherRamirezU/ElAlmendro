@@ -1,16 +1,24 @@
 'use client';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Camera, Check, Eye, EyeOff, Globe, KeyRound, LogOut, MonitorSmartphone, Trash2, X } from 'lucide-react';
 import Marco from '@/components/Marco';
-import RecortadorFotoPerfil from '@/components/cuenta/RecortadorFotoPerfil';
 import Avatar from '@/components/ui/Avatar';
+
+const RecortadorFotoPerfil = dynamic(() => import('@/components/cuenta/RecortadorFotoPerfil'), {
+  ssr: false,
+});
 import SelectorZona from '@/components/ui/SelectorZona';
 import { api, ErrorApi, type Usuario } from '@/lib/api';
 import { useSesion } from '@/lib/sesion';
 import { guardarCacheSesion, leerCacheSesion, limpiarCacheSesion } from '@/lib/cacheSesion';
+import { limpiarCacheConsultas } from '@/lib/queryClient';
+import { limpiarCacheChat } from '@/lib/chat';
+import { limpiarCacheNotificaciones } from '@/components/CampanaNotificaciones';
+import { cerrarSocketNotificaciones } from '@/lib/notificaciones';
 import { colorConAlfa, useColorPrimario } from '@/lib/color';
 import { esZonaValida, nombreZona, ZONA_POR_DEFECTO, zonaDelNavegador } from '@/lib/zona';
 import { cerrarSocketChat } from '@/lib/socket';
@@ -501,7 +509,11 @@ function CerrarTodas() {
     try {
       await api.post('/auth/cerrar-todas');
       cerrarSocketChat();
+      cerrarSocketNotificaciones();
       limpiarCacheSesion();
+      limpiarCacheNotificaciones();
+      limpiarCacheChat();
+      limpiarCacheConsultas();
       limpiarBolsaAbierta();
       router.replace('/login');
     } catch (err) {

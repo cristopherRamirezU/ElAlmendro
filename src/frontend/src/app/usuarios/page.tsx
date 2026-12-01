@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   PermisoCodigo,
@@ -18,7 +18,7 @@ import ModalConfirmacion from '@/components/ui/ModalConfirmacion';
 import { EsqueletoTabla } from '@/components/ui/Esqueleto';
 import TooltipAyuda from '@/components/ui/TooltipAyuda';
 import { useToast } from '@/components/ui/Toast';
-import { api, ErrorApi, RolCatalogoItem, UsuarioItem } from '@/lib/api';
+import { api, ErrorApi, Paginado, RolCatalogoItem, UsuarioItem } from '@/lib/api';
 import { iniciales } from '@/lib/formato';
 import { useSesion } from '@/lib/sesion';
 import { useColorPrimario } from '@/lib/color';
@@ -51,10 +51,24 @@ function ContenidoUsuarios() {
   const [cargando, setCargando] = useState(true);
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null);
 
-  // Filtros
+  // Filtros y paginación
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
   const [filtroRol, setFiltroRol] = useState<string>('TODOS');
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS');
+  const [pagina, setPagina] = useState(1);
+  const [totalUsuarios, setTotalUsuarios] = useState(0);
+  const [totalPaginas, setTotalPaginas] = useState(1);
+  const seqRef = useRef(0);
+  const rolesCargadosRef = useRef(false);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setBusquedaDebounced(busqueda);
+      setPagina(1);
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [busqueda]);
 
   // Modales y menu contextual
   const [modalCrearAbierto, setModalCrearAbierto] = useState(false);
@@ -85,15 +99,33 @@ function ContenidoUsuarios() {
   }, [menuAbiertoId]);
 
   const cargarDatos = useCallback(async () => {
+    const seq = ++seqRef.current;
     try {
       setCargando(true);
-      const [lista, roles] = await Promise.all([
-        api.get<UsuarioItem[]>('/usuarios'),
-        api.get<RolCatalogoItem[]>('/usuarios/roles'),
+      const q = new URLSearchParams();
+      q.set('pagina', String(pagina));
+      q.set('limite', '25');
+      if (filtroRol !== 'TODOS') q.set('rol', filtroRol);
+      if (filtroEstado === 'ACTIVOS') q.set('activo', 'true');
+      if (filtroEstado === 'INACTIVOS') q.set('activo', 'false');
+      if (busquedaDebounced.trim()) q.set('q', busquedaDebounced.trim());
+
+      const [resUsuarios, roles] = await Promise.all([
+        api.get<Paginado<UsuarioItem>>(`/usuarios?${q.toString()}`),
+        rolesCargadosRef.current
+          ? Promise.resolve<RolCatalogoItem[] | null>(null)
+          : api.get<RolCatalogoItem[]>('/usuarios/roles'),
       ]);
-      setUsuarios(lista);
-      setRolesCatalogo(roles.length ? roles : (ROLES_CATALOGO as any));
+      if (seq !== seqRef.current) return;
+      setUsuarios(resUsuarios.items);
+      setTotalUsuarios(resUsuarios.total);
+      setTotalPaginas(resUsuarios.totalPaginas);
+      if (roles !== null) {
+        rolesCargadosRef.current = true;
+        setRolesCatalogo(roles.length ? roles : (ROLES_CATALOGO as any));
+      }
     } catch (err) {
+      if (seq !== seqRef.current) return;
       if (err instanceof ErrorApi && err.estado === 401) {
         router.replace('/login');
         return;
@@ -103,9 +135,9 @@ function ContenidoUsuarios() {
         texto: err instanceof ErrorApi ? err.message : 'Error al conectar con la API de usuarios.',
       });
     } finally {
-      setCargando(false);
+      if (seq === seqRef.current) setCargando(false);
     }
-  }, [router]);
+  }, [router, pagina, filtroRol, filtroEstado, busquedaDebounced]);
 
   useEffect(() => {
     if (puedeVer) {
@@ -134,26 +166,14 @@ function ContenidoUsuarios() {
     );
   }
 
-  // Filtrado reactivo en cliente
-  const usuariosFiltrados = usuarios.filter((u) => {
-    const coincideBusqueda =
-      !busqueda.trim() ||
-      u.nombreCompleto.toLowerCase().includes(busqueda.toLowerCase()) ||
-      u.email.toLowerCase().includes(busqueda.toLowerCase());
+  // Listado filtrado y paginado desde el servidor
+  const usuariosFiltrados = usuarios;
+  const sinFiltros = filtroRol === 'TODOS' && filtroEstado === 'TODOS' && !busquedaDebounced.trim();
+  const mostrarConteosRol = sinFiltros && totalPaginas === 1;
 
-    const coincideRol = filtroRol === 'TODOS' || u.rol === filtroRol;
-
-    const coincideEstado =
-      filtroEstado === 'TODOS' ||
-      (filtroEstado === 'ACTIVOS' && u.activo) ||
-      (filtroEstado === 'INACTIVOS' && !u.activo);
-
-    return coincideBusqueda && coincideRol && coincideEstado;
-  });
-
-  // Métricas de resumen
+  // Métricas locales cuando todo el catálogo cabe en una página sin filtrar
   const metricas = {
-    total: usuarios.length,
+    total: sinFiltros ? totalUsuarios : usuarios.length,
     admins: usuarios.filter((u) => u.rol === 'ADMINISTRADOR').length,
     supervisores: usuarios.filter((u) => u.rol === 'SUPERVISOR').length,
     trabajadores: usuarios.filter((u) => u.rol === 'TRABAJADOR').length,
@@ -248,51 +268,56 @@ function ContenidoUsuarios() {
               {
                 id: 'TODOS',
                 texto: 'Todos',
-                conteo: metricas.total,
+                conteo: sinFiltros ? totalUsuarios : undefined,
                 activo: filtroRol === 'TODOS' && filtroEstado === 'TODOS',
                 onClick: () => {
                   setFiltroRol('TODOS');
                   setFiltroEstado('TODOS');
+                  setPagina(1);
                 },
               },
               {
                 id: 'ADMINISTRADOR',
                 texto: 'Administradores',
-                conteo: metricas.admins,
+                conteo: mostrarConteosRol ? metricas.admins : undefined,
                 activo: filtroRol === 'ADMINISTRADOR',
                 onClick: () => {
                   setFiltroRol('ADMINISTRADOR');
                   setFiltroEstado('TODOS');
+                  setPagina(1);
                 },
               },
               {
                 id: 'SUPERVISOR',
                 texto: 'Supervisores',
-                conteo: metricas.supervisores,
+                conteo: mostrarConteosRol ? metricas.supervisores : undefined,
                 activo: filtroRol === 'SUPERVISOR',
                 onClick: () => {
                   setFiltroRol('SUPERVISOR');
                   setFiltroEstado('TODOS');
+                  setPagina(1);
                 },
               },
               {
                 id: 'TRABAJADOR',
                 texto: 'Trabajadores',
-                conteo: metricas.trabajadores,
+                conteo: mostrarConteosRol ? metricas.trabajadores : undefined,
                 activo: filtroRol === 'TRABAJADOR',
                 onClick: () => {
                   setFiltroRol('TRABAJADOR');
                   setFiltroEstado('TODOS');
+                  setPagina(1);
                 },
               },
               {
                 id: 'INACTIVOS',
                 texto: 'Inactivos',
-                conteo: metricas.total - metricas.activos,
+                conteo: mostrarConteosRol ? metricas.total - metricas.activos : undefined,
                 activo: filtroEstado === 'INACTIVOS',
                 onClick: () => {
                   setFiltroRol('TODOS');
                   setFiltroEstado('INACTIVOS');
+                  setPagina(1);
                 },
               },
             ] as const
@@ -313,9 +338,11 @@ function ContenidoUsuarios() {
               }`}
             >
               <span>{p.texto}</span>
-              <span className="rounded-full bg-[var(--tf-hover)] px-1.5 py-0.5 font-mono text-[10px]">
-                {p.conteo}
-              </span>
+              {p.conteo !== undefined && (
+                <span className="rounded-full bg-[var(--tf-hover)] px-1.5 py-0.5 font-mono text-[10px]">
+                  {p.conteo}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -356,7 +383,7 @@ function ContenidoUsuarios() {
             )}
           </div>
           <span className="text-xs text-[var(--tf-texto-suave)]">
-            {usuariosFiltrados.length} usuario(s) visible(s)
+            {totalUsuarios} usuario(s)
           </span>
         </div>
 
@@ -506,6 +533,31 @@ function ContenidoUsuarios() {
                 })}
               </tbody>
             </table>
+            {totalPaginas > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tf-borde)] px-6 py-3 text-xs text-[var(--tf-texto-tenue)]">
+                <span>
+                  {totalUsuarios} usuario(s) · Página {pagina} de {totalPaginas}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={pagina <= 1}
+                    onClick={() => setPagina((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-[var(--tf-borde)] bg-[var(--tf-superficie)] px-3 py-1.5 font-medium text-[var(--tf-texto)] transition hover:bg-[var(--tf-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Anterior
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pagina >= totalPaginas}
+                    onClick={() => setPagina((p) => Math.min(totalPaginas, p + 1))}
+                    className="rounded-lg border border-[var(--tf-borde)] bg-[var(--tf-superficie)] px-3 py-1.5 font-medium text-[var(--tf-texto)] transition hover:bg-[var(--tf-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Siguiente
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>

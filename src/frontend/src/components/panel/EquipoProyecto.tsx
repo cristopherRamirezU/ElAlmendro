@@ -40,18 +40,26 @@ export default function EquipoProyecto({
       .then((m) => vigente && setMiembros(m))
       .catch(() => vigente && setAviso('No se pudo cargar el equipo.'));
     if (puedeGestionar) {
-      Promise.all([
-        api.get<PersonaRef[]>('/usuarios/trabajadores'),
-        puedeVerUsuarios
-          ? api.get<UsuarioItem[]>('/usuarios').catch(() => [] as UsuarioItem[])
-          : Promise.resolve([] as UsuarioItem[]),
-      ])
-        .then(([p, usuarios]) => {
-          if (!vigente) return;
-          const rolPorId = new Map(usuarios.map((u) => [u.id, u.rol]));
-          setPersonas(p.map((item) => ({ ...item, rol: rolPorId.get(item.id) })));
-        })
-        .catch(() => undefined);
+      if (puedeVerUsuarios) {
+        api
+          .get<UsuarioItem[]>('/usuarios')
+          .then((usuarios) => {
+            if (!vigente) return;
+            setPersonas(
+              usuarios
+                .filter((u) => u.activo && u.rol !== 'SUPER_ADMIN')
+                .map((u) => ({ id: u.id, nombre: u.nombreCompleto, rol: u.rol })),
+            );
+          })
+          .catch(() => undefined);
+      } else {
+        api
+          .get<PersonaRef[]>('/usuarios/trabajadores')
+          .then((p) => {
+            if (vigente) setPersonas(p);
+          })
+          .catch(() => undefined);
+      }
     }
     return () => {
       vigente = false;

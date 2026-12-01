@@ -134,27 +134,38 @@ export default function LandingTimeFlow() {
   const [menuMovil, setMenuMovil] = useState(false);
   const [rolActivo, setRolActivo] = useState<RolClave>('ADMINISTRADOR');
   const [colorPreview, setColorPreview] = useState('#38bdf8');
-  const [anguloStage, setAnguloStage] = useState(0);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const stageFrameRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let raf = 0;
     const actualizar = () => {
-      setNavScroll(window.scrollY > 18);
+      raf = 0;
+      const scrolled = window.scrollY > 18;
+      setNavScroll((prev) => (prev === scrolled ? prev : scrolled));
+      const frame = stageFrameRef.current;
+      if (!frame) return;
       if (motion.matches || window.innerWidth < 768 || !stageRef.current) {
-        setAnguloStage(0);
+        frame.style.transform = '';
         return;
       }
       const rect = stageRef.current.getBoundingClientRect();
       const prog = Math.min(1, Math.max(0, (window.innerHeight - rect.top) / (window.innerHeight * 0.72)));
-      setAnguloStage(Number(((1 - prog) * 6.5).toFixed(2)));
+      const angulo = Number(((1 - prog) * 6.5).toFixed(2));
+      frame.style.transform =
+        angulo > 0 ? `rotateX(${angulo}deg) scale(${0.97 + (1 - angulo / 6.5) * 0.03})` : '';
+    };
+    const programar = () => {
+      if (!raf) raf = requestAnimationFrame(actualizar);
     };
     actualizar();
-    window.addEventListener('scroll', actualizar, { passive: true });
-    window.addEventListener('resize', actualizar);
+    window.addEventListener('scroll', programar, { passive: true });
+    window.addEventListener('resize', programar);
     return () => {
-      window.removeEventListener('scroll', actualizar);
-      window.removeEventListener('resize', actualizar);
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', programar);
+      window.removeEventListener('resize', programar);
     };
   }, []);
 
@@ -354,12 +365,8 @@ export default function LandingTimeFlow() {
                 className="mt-11 w-full max-w-[1060px] [perspective:1400px]"
               >
                 <div
-                  className="overflow-hidden rounded-[26px] border border-white/15 bg-[#080f22]/90 shadow-[0_30px_90px_-30px_rgba(0,0,0,0.85),0_0_0_1px_rgba(56,189,248,0.14)] backdrop-blur-xl transition-transform duration-150 ease-out"
-                  style={
-                    anguloStage > 0
-                      ? { transform: `rotateX(${anguloStage}deg) scale(${0.97 + (1 - anguloStage / 6.5) * 0.03})` }
-                      : undefined
-                  }
+                  ref={stageFrameRef}
+                  className="overflow-hidden rounded-[26px] border border-white/15 bg-[#080f22]/90 shadow-[0_30px_90px_-30px_rgba(0,0,0,0.85),0_0_0_1px_rgba(56,189,248,0.14)] transition-transform duration-150 ease-out"
                 >
                   <div className="flex items-center justify-between border-b border-white/10 bg-[#0b1329] px-4 py-2.5">
                     <div className="flex items-center gap-1.5" aria-hidden="true">

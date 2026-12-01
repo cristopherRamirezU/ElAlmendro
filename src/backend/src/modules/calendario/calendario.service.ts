@@ -127,12 +127,14 @@ export class CalendarioService {
       `,
     ]);
 
+    const celdasProcesadas = celdas.map((c) => this.celda(c));
+
     return {
       desde,
       hasta,
       trabajadores,
-      celdas: celdas.map((c) => this.celda(c)),
-      dias: this.acumularPorDia(dias, celdas),
+      celdas: celdasProcesadas,
+      dias: this.acumularPorDia(dias, celdasProcesadas),
     };
   }
 
@@ -216,32 +218,44 @@ export class CalendarioService {
       porSesion.set(t.sesionId, lista);
     }
 
+    const sesionesPorClave = new Map<string, FilaSesion[]>();
+    for (const s of sesiones) {
+      const clave = `${s.fecha}|${s.usuarioId}`;
+      const lista = sesionesPorClave.get(clave);
+      if (lista) lista.push(s);
+      else sesionesPorClave.set(clave, [s]);
+    }
+    const jornadaPorClave = new Map<string, FilaJornada>();
+    for (const j of jornadas) {
+      const clave = `${j.fecha}|${j.usuarioId}`;
+      if (!jornadaPorClave.has(clave)) jornadaPorClave.set(clave, j);
+    }
+
     return {
       desde,
       hasta,
       trabajadores,
       dias: dias.map((fecha) => {
         const filas = trabajadores.map((w) => {
-          const suyas = sesiones
-            .filter((s) => s.fecha === fecha && s.usuarioId === w.id)
-            .map((s) => {
-              const propios = porSesion.get(s.id) ?? [];
-              return {
-                id: s.id,
-                actividad: s.actividad,
-                proyecto: s.proyecto,
-                estado: s.estado,
-                desenlace: s.desenlace,
-                notaCierre: s.notaCierre,
-                cerradaAutomaticamente: s.cerradaAutomaticamente,
-                inicioEn: s.inicioEn,
-                terminoEn: s.terminoEn,
-                segundos: this.segundosDe(propios),
-                tramos: propios,
-              };
-            });
+          const clave = `${fecha}|${w.id}`;
+          const suyas = (sesionesPorClave.get(clave) ?? []).map((s) => {
+            const propios = porSesion.get(s.id) ?? [];
+            return {
+              id: s.id,
+              actividad: s.actividad,
+              proyecto: s.proyecto,
+              estado: s.estado,
+              desenlace: s.desenlace,
+              notaCierre: s.notaCierre,
+              cerradaAutomaticamente: s.cerradaAutomaticamente,
+              inicioEn: s.inicioEn,
+              terminoEn: s.terminoEn,
+              segundos: this.segundosDe(propios),
+              tramos: propios,
+            };
+          });
 
-          const j = jornadas.find((x) => x.fecha === fecha && x.usuarioId === w.id) ?? null;
+          const j = jornadaPorClave.get(clave) ?? null;
 
           return {
             id: w.id,
@@ -348,7 +362,7 @@ export class CalendarioService {
   }
 
   /** Acumulado por dia que consume la rejilla mensual. */
-  private acumularPorDia(dias: string[], celdas: FilaCelda[]) {
+  private acumularPorDia(dias: string[], celdas: ReturnType<CalendarioService['celda']>[]) {
     const mapa = new Map(
       dias.map((d) => [
         d,
@@ -369,11 +383,9 @@ export class CalendarioService {
       ]),
     );
 
-    for (const cruda of celdas) {
-      const acumulado = mapa.get(cruda.fecha);
+    for (const c of celdas) {
+      const acumulado = mapa.get(c.fecha);
       if (!acumulado) continue;
-
-      const c = this.celda(cruda);
       acumulado.segundosImputados += c.segundosImputados;
       acumulado.segundosPresencia += c.segundosPresencia;
       acumulado.sesiones += c.sesiones;

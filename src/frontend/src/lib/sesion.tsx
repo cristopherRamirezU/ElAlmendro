@@ -42,7 +42,3 @@ export function useTienePermiso(permiso: PermisoCodigo): boolean {
 export function esAdministrador(usuario: Usuario | null): boolean {
   return usuario?.rol === 'ADMINISTRADOR';
 }
-
-export function esRol(usuario: Usuario | null, rol: Rol): boolean {
-  return usuario?.rol === rol;
-}

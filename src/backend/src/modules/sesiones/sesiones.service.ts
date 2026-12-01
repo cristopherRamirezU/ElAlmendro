@@ -46,28 +46,27 @@ export class SesionesService {
   }
 
   async iniciar(usuarioId: string, dto: IniciarSesionDto) {
-    const jornada = await this.prisma.jornada.findFirst({
-      where: { usuarioId, terminoEn: null },
-    });
+    const [jornada, viva, actividad] = await Promise.all([
+      this.prisma.jornada.findFirst({ where: { usuarioId, terminoEn: null } }),
+      this.prisma.sesionTrabajo.findFirst({
+        where: { usuarioId, estado: { in: ['ACTIVA', 'PAUSADA'] } },
+      }),
+      this.prisma.actividad.findFirst({
+        where: { id: dto.actividadId, eliminadoEn: null },
+        include: { proyecto: { select: { organizacionId: true } } },
+      }),
+    ]);
+
     if (!jornada) {
       throw new BadRequestException(
         'Debes marcar tu entrada antes de comenzar a trabajar.',
       );
     }
-
-    const viva = await this.prisma.sesionTrabajo.findFirst({
-      where: { usuarioId, estado: { in: ['ACTIVA', 'PAUSADA'] } },
-    });
     if (viva) {
       throw new BadRequestException(
         'Ya tienes una sesion abierta. Cierrala antes de comenzar otra.',
       );
     }
-
-    const actividad = await this.prisma.actividad.findFirst({
-      where: { id: dto.actividadId, eliminadoEn: null },
-      include: { proyecto: { select: { organizacionId: true } } },
-    });
     if (!actividad) throw new NotFoundException('La actividad no existe.');
     if (actividad.responsableId !== usuarioId) {
       throw new BadRequestException('Esa actividad no esta asignada a ti.');
